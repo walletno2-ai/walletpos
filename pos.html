@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>廚房出單與櫃檯接單系統 (POS) - 早餐店</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { background: #f4f6f8; font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif; margin: 0; padding: 14px; color: #222; }
+    .hidden { display: none !important; }
+
+    /* 頂部導覽列 */
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      background: #2c3e50;
+      color: white;
+      padding: 12px 18px;
+      border-radius: 10px;
+      margin-bottom: 14px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    }
+    .header h2 { margin: 0; font-size: 1.3em; }
+    .header-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .header select, .header button {
+      padding: 7px 12px;
+      font-size: 0.95em;
+      border-radius: 6px;
+      font-weight: bold;
+      border: none;
+    }
+    .header button { cursor: pointer; }
+
+    #login-section {
+      max-width: 420px;
+      margin: 80px auto;
+      background: white;
+      padding: 40px 25px;
+      border-radius: 12px;
+      text-align: center;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+    }
+    #btn-google-login {
+      background: #4285F4;
+      color: white;
+      border: none;
+      padding: 12px 26px;
+      font-size: 1.1em;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+      margin-top: 15px;
+    }
+
+    /* 三欄主看板：現場待結帳 / 今日製作中 / 今日待取餐 */
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr 1.15fr;
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .column {
+      background: white;
+      padding: 14px;
+      border-radius: 10px;
+      min-height: 82vh;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+    .col-unpaid { border-top: 6px solid #dc3545; }
+    .col-pending { border-top: 6px solid #ffc107; }
+    .col-ready { border-top: 6px solid #28a745; }
+
+    .col-title {
+      margin: 0 0 12px 0;
+      text-align: center;
+      padding-bottom: 10px;
+      font-size: 1.15em;
+    }
+
+    /* 卡片網格 */
+    .order-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .unpaid-list-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* 基礎卡片 */
+    .compact-card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 11px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.08);
+      border: 1px solid #e9ecef;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: transform 0.1s;
+    }
+
+    /* 欄 1：現場待結帳卡片 */
+    .unpaid-card {
+      border-left: 5px solid #dc3545;
+      background: #fffafa;
+      padding: 12px;
+      border-radius: 8px;
+      border-top: 1px solid #f5c6cb;
+      border-right: 1px solid #f5c6cb;
+      border-bottom: 1px solid #f5c6cb;
+    }
+
+    /* 欄 2：製作中卡片 */
+    .pending-card { border-left: 5px solid #ffc107; cursor: pointer; }
+    .pending-card:active { transform: scale(0.97); }
+    .pending-card.modified { border-left: 5px solid #dc3545; background: #fff3cd; }
+    .pending-card.dinein { border-left-color: #007bff; }
+    .pending-card.takeout { border-left-color: #fd7e14; }
+
+    /* 欄 3：待取餐卡片 */
+    .ready-card { border-left: 5px solid #28a745; text-align: center; }
+    .ready-card.dinein { border-left-color: #007bff; background: #f4f9ff; }
+    .ready-card.takeout, .ready-card.offline { border-left-color: #fd7e14; background: #fff9f2; }
+
+    /* 來源小標籤 */
+    .src-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 0.78em;
+      font-weight: bold;
+      color: white;
+    }
+    .badge-dinein { background: #007bff; }
+    .badge-takeout { background: #fd7e14; }
+    .badge-offline { background: #e67e22; }
+    .badge-online { background: #8e44ad; }
+    .badge-paid { background: #28a745; }
+
+    /* 手動叫號列 */
+    .manual-bar {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+      background: #fff3e0;
+      padding: 9px;
+      border-radius: 8px;
+      border: 1px solid #ffe0b2;
+    }
+    .manual-bar input {
+      padding: 7px 8px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 0.95em;
+      min-width: 0;
+    }
+
+    /* 彈出視窗 */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.6);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+      padding: 15px;
+    }
+    .modal-content {
+      background: white;
+      padding: 22px;
+      border-radius: 12px;
+      width: 100%;
+      max-width: 540px;
+      max-height: 88vh;
+      overflow-y: auto;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+    }
+
+    /* 未來預訂單浮動按鈕 */
+    .future-orders-btn {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #17a2b8;
+      color: white;
+      padding: 13px 18px;
+      border-radius: 30px;
+      font-weight: bold;
+      font-size: 1.05em;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.22);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 900;
+    }
+    .future-badge {
+      background: #ffc107;
+      color: #222;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 0.9em;
+    }
+    .future-order-item { border-bottom: 1px solid #eee; padding: 12px 0; }
+    .future-order-item:last-child { border-bottom: none; }
+
+    /* 優惠券核銷卡片 */
+    .coupon-row {
+      border: 1px solid #ffe082;
+      background: #fffdf5;
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 登入畫面 -->
+  <div id="login-section">
+    <h2 style="margin-top: 0;">👨‍🍳 廚房出單與櫃檯 POS 系統</h2>
+    <p style="color: #666; font-size: 0.95em;">請使用已授權之店長／工作人員 Google 帳號登入</p>
+    <button id="btn-google-login">使用 Google 一鍵登入</button>
+  </div>
+
+  <!-- POS 主看板 -->
+  <div id="pos-dashboard" class="hidden">
+    <div class="header">
+      <h2>👨‍🍳 門市 POS 出單看板（當日）</h2>
+      <div class="header-controls">
+        <select id="store-select" title="選擇門市"></select>
+        <select id="printer-mode-select" title="出單機模式">
+          <option value="simulate">🖼️ 模擬出單機（螢幕顯示廚單圖片）</option>
+          <option value="rawbt_img">🖨️ 實體出單機：XP-N160II 藍牙 (RawBT)</option>
+          <option value="browser">🖨️ 瀏覽器熱感紙列印</option>
+          <option value="off">🔇 出單機：關閉</option>
+        </select>
+        <button id="btn-open-redeem" style="background: #e67e22; color: white;">🎟️ 現場核銷</button>
+        <button id="btn-logout" style="background: #dc3545; color: white;">登出</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- 欄 1：現場待結帳 (收款才送廚) -->
+      <div class="column col-unpaid">
+        <h3 class="col-title" style="color: #721c24; border-bottom: 2px dashed #dc3545;">
+          💳 現場待結帳（收款才送廚）
+        </h3>
+        <div id="unpaid-list" class="unpaid-list-wrap"></div>
+      </div>
+
+      <!-- 欄 2：今日製作中 -->
+      <div class="column col-pending">
+        <h3 class="col-title" style="color: #856404; border-bottom: 2px dashed #ffc107;">
+          🕒 今日製作中（點擊看明細）
+        </h3>
+        <div id="pending-list" class="order-grid"></div>
+      </div>
+
+      <!-- 欄 3：今日待取餐 -->
+      <div class="column col-ready">
+        <h3 class="col-title" style="color: #155724; border-bottom: 2px dashed #28a745;">
+          ✅ 今日待取餐（已同步電視看板）
+        </h3>
+
+        <!-- 現場/電話手動直接叫號區 -->
+        <div class="manual-bar">
+          <input type="text" id="manual-code" placeholder="電話後三碼或單號" style="flex: 2;">
+          <input type="number" id="manual-amount" placeholder="金額(選填)" style="flex: 1;">
+          <button id="btn-add-manual-ready" style="background: #fd7e14; color: white; border: none; padding: 7px 10px; border-radius: 4px; font-weight: bold; cursor: pointer; white-space: nowrap;">+ 現場叫號</button>
+        </div>
+
+        <div id="ready-list" class="order-grid"></div>
+      </div>
+    </div>
+
+    <!-- 右下角未來預訂單浮動按鈕 -->
+    <div id="btn-future-orders" class="future-orders-btn hidden">
+      📅 未來預訂單 <span id="future-count-badge" class="future-badge">0</span>
+    </div>
+  </div>
+
+  <!-- 彈窗 1：當日訂單明細（含分類歸類、劃單、贈品提醒、補印廚單） -->
+  <div id="order-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div id="order-modal-details"></div>
+      <button id="btn-close-order-modal" style="margin-top: 12px; background: #6c757d; color: white; border: none; padding: 12px; width: 100%; font-size: 1.05em; border-radius: 6px; cursor: pointer; font-weight: bold;">返回看板</button>
+    </div>
+  </div>
+
+  <!-- 彈窗 2：未來預訂單列表（備貨清單） -->
+  <div id="future-orders-modal" class="modal-overlay hidden">
+    <div class="modal-content" style="max-width: 600px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #17a2b8; padding-bottom: 10px; margin-bottom: 15px;">
+        <h2 style="margin: 0; color: #17a2b8;">📅 未來預訂單（備貨清單）</h2>
+        <button id="btn-close-future-x" style="background: none; border: none; font-size: 1.6em; cursor: pointer; color: #666;">×</button>
+      </div>
+      <div id="future-orders-list"></div>
+      <button id="btn-close-future-bottom" style="margin-top: 16px; background: #6c757d; color: white; border: none; padding: 12px; width: 100%; font-size: 1.05em; border-radius: 6px; cursor: pointer; font-weight: bold;">關閉視窗</button>
+    </div>
+  </div>
+
+  <!-- 彈窗 3：櫃檯現場核銷會員優惠券 -->
+  <div id="redeem-coupon-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e67e22; padding-bottom: 10px; margin-bottom: 14px;">
+        <h3 style="margin: 0; color: #d35400;">🎟️ 現場會員優惠券核銷</h3>
+        <button id="btn-close-redeem-x" style="background: none; border: none; font-size: 1.6em; cursor: pointer; color: #666;">×</button>
+      </div>
+      <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+        <input type="tel" id="redeem-phone-input" placeholder="輸入客人 10 碼手機號碼" style="flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 1em;">
+        <button id="btn-search-member" style="background: #007bff; color: white; border: none; padding: 10px 16px; border-radius: 6px; font-weight: bold; cursor: pointer;">查詢</button>
+      </div>
+      <div id="redeem-member-info" style="margin-bottom: 12px; font-weight: bold; color: #333;"></div>
+      <div id="redeem-coupons-list" style="max-height: 48vh; overflow-y: auto;">
+        <div style="text-align: center; color: #999; padding: 20px 0;">請輸入手機號碼查詢會員可用優待券</div>
+      </div>
+      <button id="btn-close-redeem-bottom" style="margin-top: 14px; background: #6c757d; color: white; border: none; padding: 11px; width: 100%; font-size: 1em; border-radius: 6px; cursor: pointer; font-weight: bold;">關閉</button>
+    </div>
+  </div>
+
+  <!-- 彈窗 4：模擬出單機 — 80mm 廚單圖片預覽 -->
+  <div id="print-preview-modal" class="modal-overlay hidden" style="z-index: 1200;">
+    <div class="modal-content" style="max-width: 440px; text-align: center;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #2c3e50; padding-bottom: 10px; margin-bottom: 12px;">
+        <h3 style="margin: 0; color: #2c3e50;">🖼️ 模擬出單機（80mm 實際尺寸預覽）</h3>
+        <button id="btn-close-print-x" style="background: none; border: none; font-size: 1.6em; cursor: pointer; color: #666;">×</button>
+      </div>
+
+      <div style="background: #e9ecef; padding: 12px; border-radius: 8px; max-height: 60vh; overflow-y: auto; margin-bottom: 14px;">
+        <img id="pos-receipt-preview-img" alt="廚單預覽圖" style="max-width: 100%; height: auto; background: white; box-shadow: 0 3px 10px rgba(0,0,0,0.2);" />
+      </div>
+
+      <div style="display: flex; gap: 8px;">
+        <a id="btn-download-receipt" download="kitchen_ticket.png" style="flex: 1; background: #007bff; color: white; text-decoration: none; padding: 11px; border-radius: 6px; font-weight: bold; display: inline-block;">💾 下載圖片</a>
+        <button id="btn-close-print-bottom" style="flex: 1; background: #28a745; color: white; border: none; padding: 11px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 1em;">✅ 確認關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./pos.js"></script>
+</body>
+</html>

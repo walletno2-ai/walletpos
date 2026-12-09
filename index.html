@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>線上點餐 - 早餐店</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+      padding: 12px;
+      max-width: 600px;
+      margin: auto;
+      background-color: #f4f6f8;
+      padding-bottom: 90px;
+      color: #222;
+    }
+    .hidden { display: none !important; }
+    .card {
+      background: white;
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+    button {
+      padding: 10px 14px;
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      font-weight: bold;
+      width: 100%;
+    }
+    button:disabled { background-color: #ccc !important; cursor: not-allowed; }
+    .btn-primary { background-color: #8e44ad; color: white; }
+    .btn-danger { background-color: #dc3545; color: white; }
+
+    /* 頂部操作列 */
+    .top-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .top-nav select {
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      font-weight: bold;
+      flex: 1;
+      min-width: 120px;
+    }
+    .nav-btn {
+      width: auto;
+      padding: 7px 10px;
+      font-size: 0.85em;
+      color: white;
+      white-space: nowrap;
+    }
+
+    /* 會員狀態看板 */
+    .status-card { border: 2px dashed #d7bde2; background: #faf5fb; }
+    .status-header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 12px; }
+    .level-name { font-size: 1.35em; font-weight: bold; color: #732d91; }
+    .spent-box { text-align: right; color: #666; font-size: 0.88em; }
+    .spent-amount { color: #e67e22; font-size: 1.55em; font-weight: bold; }
+    .progress-bar { background: #e8daef; height: 10px; border-radius: 5px; margin-top: 5px; overflow: hidden; }
+    .progress-fill { background: #f39c12; height: 100%; border-radius: 5px; transition: width 0.3s; }
+    .badge-area { margin-top: 12px; border-top: 1px dashed #e8daef; padding-top: 8px; }
+    .badge {
+      display: inline-block;
+      background: white;
+      border: 2px solid #f1c40f;
+      padding: 3px 9px;
+      border-radius: 20px;
+      font-size: 0.8em;
+      font-weight: bold;
+      margin: 2px 4px 2px 0;
+    }
+
+    /* 點餐模式切換 */
+    .mode-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    .mode-btn {
+      background: #e9ecef;
+      color: #444;
+      padding: 9px 6px;
+      font-size: 0.9em;
+      border: 2px solid transparent;
+    }
+    .mode-btn.active-online { background: #8e44ad; color: white; }
+    .mode-btn.active-dinein { background: #007bff; color: white; }
+    .mode-btn.active-takeout { background: #fd7e14; color: white; }
+
+    /* 分類頁籤 */
+    .category-tabs {
+      display: flex;
+      overflow-x: auto;
+      gap: 8px;
+      padding-bottom: 6px;
+      margin-bottom: 12px;
+      white-space: nowrap;
+    }
+    .category-tabs::-webkit-scrollbar { display: none; }
+    .tab-btn {
+      background: #e9ecef;
+      color: #555;
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 0.92em;
+      width: auto;
+      flex-shrink: 0;
+    }
+    .tab-btn.active { background: #8e44ad; color: white; }
+
+    /* 菜單項目 */
+    .menu-item-card { border-bottom: 2px dashed #eee; padding-bottom: 14px; margin-bottom: 14px; }
+    .menu-item-card:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+    .item-header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+    .item-name { font-size: 1.15em; font-weight: bold; color: #333; }
+    .tag { background-color: #e74c3c; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.75em; font-weight: bold; }
+    .tag-vegetarian { background-color: #2ecc71; }
+    .item-notes { color: #7f8c8d; font-size: 0.88em; margin-bottom: 8px; }
+    .addons-box {
+      border: 1px dashed #d7bde2;
+      background-color: #faf5fb;
+      padding: 8px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .addon-label {
+      display: inline-flex;
+      align-items: center;
+      background: white;
+      border: 1px solid #d7bde2;
+      padding: 5px 10px;
+      border-radius: 20px;
+      font-size: 0.88em;
+      cursor: pointer;
+    }
+    .addon-label input { margin-right: 5px; }
+    .action-area { display: flex; justify-content: space-between; align-items: center; }
+    .price-text { color: #e74c3c; font-size: 1.25em; font-weight: bold; }
+    .btn-add { background-color: #8e44ad; color: white; width: auto; padding: 7px 22px; border-radius: 20px; font-size: 1em; }
+
+    /* 浮動購物車按鈕 */
+    .floating-cart-btn {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #e67e22;
+      color: white;
+      width: 62px;
+      height: 62px;
+      border-radius: 50%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-size: 1.6em;
+      box-shadow: 0 4px 14px rgba(230,126,34,0.45);
+      z-index: 99;
+      cursor: pointer;
+    }
+    .cart-badge {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      background: #e74c3c;
+      color: white;
+      font-size: 0.55em;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      border-radius: 50%;
+      font-weight: bold;
+      border: 2px solid white;
+    }
+
+    /* 彈出視窗 */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.62);
+      display: flex;
+      justify-content: center;
+      align-items: flex-end;
+      z-index: 1000;
+    }
+    .modal-overlay.center { align-items: center; padding: 15px; }
+    .modal-content {
+      background: white;
+      width: 100%;
+      max-width: 600px;
+      border-radius: 16px 16px 0 0;
+      padding: 20px;
+      max-height: 86vh;
+      overflow-y: auto;
+    }
+    .modal-overlay.center .modal-content { border-radius: 14px; max-width: 420px; }
+
+    .cart-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid #eee;
+      gap: 8px;
+    }
+    .qty-btn {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 50%;
+      background: #e9ecef;
+      color: #333;
+      font-size: 1em;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 登入畫面 -->
+  <div id="login-section" class="card" style="text-align: center; margin-top: 50px; padding: 28px 20px;">
+    <h2 style="margin-top: 0;">🍳 歡迎光臨線上點餐</h2>
+    <div style="margin-bottom: 18px; text-align: left;">
+      <label for="customer-store-select" style="font-weight: bold; display: block; margin-bottom: 6px;">請選擇門市：</label>
+      <select id="customer-store-select" style="padding: 10px; border-radius: 6px; border: 1px solid #ccc; width: 100%; font-size: 1em;">
+        <option value="">載入門市清單中...</option>
+      </select>
+    </div>
+    <p style="color: #666; font-size: 0.92em;">使用 Google 一鍵登入即可累積會員消費與領取優待券</p>
+    <button id="btn-google-login" class="btn-primary" style="font-size: 1.05em; padding: 12px;">使用 Google 一鍵登入</button>
+  </div>
+
+  <!-- 點餐主畫面 -->
+  <div id="main-app" class="hidden">
+
+    <!-- 頂部導覽 -->
+    <div class="card top-nav" style="padding: 10px 12px;">
+      <select id="app-store-select">
+        <option value="">載入門市中...</option>
+      </select>
+      <button id="btn-my-orders" class="nav-btn" style="background: #17a2b8;">📋 訂單</button>
+      <button id="btn-my-coupons" class="nav-btn" style="background: #e67e22;">🎟️ 優待券</button>
+      <button id="btn-member-card" class="nav-btn" style="background: #28a745;">🪪 會員卡</button>
+      <button id="btn-logout" class="nav-btn" style="background: #6c757d;">登出</button>
+    </div>
+
+    <!-- 黑名單警告 -->
+    <div id="system-alert" class="card hidden" style="background: #f8d7da; color: #721c24; border-left: 5px solid #dc3545;">
+      <strong>⚠️ 帳號限制：</strong> 您的帳號有多次未取餐紀錄，目前已暫停線上點餐權限，如有疑問請洽門市。
+    </div>
+
+    <!-- 會員狀態看板 -->
+    <div class="card status-card">
+      <div class="status-header">
+        <div style="color: #666; font-size: 0.88em;">
+          目前稱號<br>
+          <span class="level-name">👑 <span id="user-level-name">早餐新手</span></span>
+        </div>
+        <div class="spent-box">
+          累積消費<br>
+          <span class="spent-amount">$<span id="user-spent">0</span></span>
+        </div>
+      </div>
+      <div style="font-size: 0.85em; color: #333;">
+        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+          <span>升級【<span id="next-level-name">-</span>】還差 $<span id="level-diff">0</span></span>
+          <span style="color: #d9534f; font-weight: bold;">🎁 <span id="level-reward">無</span></span>
+        </div>
+        <div class="progress-bar">
+          <div class="progress-fill" id="level-progress" style="width: 0%;"></div>
+        </div>
+      </div>
+      <div class="badge-area">
+        <span style="font-size: 0.8em; color: #888; display: block; margin-bottom: 4px;">🏆 我的成就徽章</span>
+        <div id="user-badges"><span class="badge">👶 早餐初心</span></div>
+      </div>
+    </div>
+
+    <!-- 點餐模式切換（網路預訂 / 現場內用 / 現場外帶） -->
+    <div class="card" style="padding: 12px;">
+      <div style="font-weight: bold; margin-bottom: 8px; font-size: 0.95em;">📌 請選擇點餐方式：</div>
+      <div class="mode-grid">
+        <button type="button" class="mode-btn active-online" data-mode="online">🌐 網路預訂</button>
+        <button type="button" class="mode-btn" data-mode="onsite_dinein">🍽️ 現場內用</button>
+        <button type="button" class="mode-btn" data-mode="onsite_takeout">🥡 現場外帶</button>
+      </div>
+      <div id="onsite-notice" class="hidden" style="margin-top: 10px; background: #fff3cd; color: #856404; padding: 8px 10px; border-radius: 6px; font-size: 0.88em; font-weight: bold; line-height: 1.45;">
+        ⚠️ 現場點餐送出後，請先至櫃檯報「手機後三碼」核對餐點並結帳，收款後廚房才會開始製作！
+      </div>
+    </div>
+
+    <!-- 分類頁籤 -->
+    <div class="category-tabs" id="category-tabs"></div>
+
+    <!-- 餐點列表 -->
+    <div class="card" id="customer-menu-list">
+      <p style="text-align: center; color: #999;">菜單載入中...</p>
+    </div>
+
+    <!-- 浮動購物車按鈕 -->
+    <div class="floating-cart-btn hidden" id="floating-cart-btn">
+      🛒<div class="cart-badge" id="cart-badge">0</div>
+    </div>
+  </div>
+
+  <!-- 彈窗 1：新客強制綁定手機與生日月份 -->
+  <div id="phone-modal" class="modal-overlay center hidden">
+    <div class="modal-content">
+      <h3 style="margin-top: 0; color: #8e44ad;">🎉 歡迎加入會員</h3>
+      <p style="font-size: 0.9em; color: #555;">請填寫聯絡手機（用於取餐核對與累積消費）與生日月份（當月自動領壽星禮）：</p>
+      <label style="font-weight: bold; font-size: 0.9em;">手機號碼 (10碼)</label>
+      <input type="tel" id="input-user-phone" placeholder="例：0912345678" style="width: 100%; padding: 10px; margin: 5px 0 12px; border: 1px solid #ccc; border-radius: 6px;">
+      <label style="font-weight: bold; font-size: 0.9em;">生日月份 (選填，填寫可領生日禮)</label>
+      <select id="input-user-birthmonth" style="width: 100%; padding: 10px; margin: 5px 0 16px; border: 1px solid #ccc; border-radius: 6px;">
+        <option value="">不提供</option>
+        <option value="1">1 月</option><option value="2">2 月</option><option value="3">3 月</option>
+        <option value="4">4 月</option><option value="5">5 月</option><option value="6">6 月</option>
+        <option value="7">7 月</option><option value="8">8 月</option><option value="9">9 月</option>
+        <option value="10">10 月</option><option value="11">11 月</option><option value="12">12 月</option>
+      </select>
+      <button id="btn-save-phone" style="background: #28a745; color: white;">確認綁定並開始點餐</button>
+    </div>
+  </div>
+
+  <!-- 彈窗 2：購物車與結帳 -->
+  <div id="cart-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #8e44ad; padding-bottom: 10px; margin-bottom: 12px;">
+        <h3 style="margin: 0;">🛒 購物車與結帳</h3>
+        <button id="btn-close-cart" style="background: none; color: #666; font-size: 1.6em; width: auto; padding: 0;">×</button>
+      </div>
+
+      <div id="cart-items" style="margin-bottom: 14px;">(購物車目前是空的)</div>
+
+      <!-- 優惠券選擇 -->
+      <div style="background: #fffdf5; border: 1px solid #ffe082; padding: 10px; border-radius: 8px; margin-bottom: 12px;">
+        <label for="cart-coupon-select" style="font-weight: bold; display: block; margin-bottom: 5px; color: #d35400;">🎟️ 套用會員優待券：</label>
+        <select id="cart-coupon-select" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+          <option value="">不使用優待券</option>
+        </select>
+      </div>
+
+      <!-- 網路預訂時段選擇區（現場模式會自動隱藏） -->
+      <div id="slot-selection-section" style="background: #f8f9fa; padding: 10px; border-radius: 8px; margin-bottom: 14px;">
+        <label for="pickup-date-select" style="font-weight: bold; display: block; margin-bottom: 4px;">📅 選擇取餐日期：</label>
+        <select id="pickup-date-select" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; margin-bottom: 10px;"></select>
+
+        <label for="pickup-time-select" style="font-weight: bold; display: block; margin-bottom: 4px;">⏰ 選擇取餐時段（即時顯示剩餘名額）：</label>
+        <select id="pickup-time-select" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px;"></select>
+        <div id="slot-status-hint" style="font-size: 0.85em; color: #dc3545; margin-top: 6px; font-weight: bold;"></div>
+      </div>
+
+      <!-- 金額明細 -->
+      <div style="font-size: 0.95em; color: #555; margin-bottom: 4px; display: flex; justify-content: space-between;">
+        <span>餐點小計：</span><span id="cart-subtotal">$0</span>
+      </div>
+      <div id="cart-discount-row" class="hidden" style="font-size: 0.95em; color: #28a745; font-weight: bold; margin-bottom: 6px; display: flex; justify-content: space-between;">
+        <span>優待券折抵：</span><span id="cart-discount">-$0</span>
+      </div>
+      <div style="display: flex; justify-content: space-between; align-items: center; font-size: 1.3em; font-weight: bold; margin-bottom: 14px; border-top: 1px dashed #ddd; padding-top: 8px;">
+        <span>應付總計：</span><span id="cart-total" style="color: #e74c3c;">$0</span>
+      </div>
+      <button id="btn-checkout" class="btn-primary" style="font-size: 1.1em; padding: 12px;" disabled>確認送出訂單</button>
+    </div>
+  </div>
+
+  <!-- 彈窗 3：我的訂單紀錄 -->
+  <div id="orders-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #17a2b8; padding-bottom: 10px; margin-bottom: 14px;">
+        <h3 style="margin: 0; color: #17a2b8;">📋 我的即時訂單</h3>
+        <button id="btn-close-orders" style="background: none; color: #666; font-size: 1.6em; width: auto; padding: 0;">×</button>
+      </div>
+      <div id="orders-list">載入中...</div>
+    </div>
+  </div>
+
+  <!-- 彈窗 4：我的優待券匣 -->
+  <div id="coupons-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e67e22; padding-bottom: 10px; margin-bottom: 14px;">
+        <h3 style="margin: 0; color: #d35400;">🎟️ 我的可用優待券</h3>
+        <button id="btn-close-coupons" style="background: none; color: #666; font-size: 1.6em; width: auto; padding: 0;">×</button>
+      </div>
+      <div id="coupons-list">載入中...</div>
+    </div>
+  </div>
+
+  <!-- 彈窗 5：數位會員名片（方便現場出示給櫃檯查詢） -->
+  <div id="member-card-modal" class="modal-overlay center hidden">
+    <div class="modal-content" style="text-align: center; background: linear-gradient(135deg, #6c3483, #8e44ad); color: white;">
+      <div style="font-size: 0.9em; opacity: 0.85;">數位會員名片・請出示給櫃檯</div>
+      <h2 id="mc-name" style="margin: 8px 0 4px;">會員姓名</h2>
+      <div id="mc-level" style="display: inline-block; background: #f1c40f; color: #222; padding: 3px 12px; border-radius: 20px; font-weight: bold; font-size: 0.9em; margin-bottom: 16px;">👑 早餐新手</div>
+      <div style="background: white; color: #222; padding: 14px; border-radius: 10px; margin-bottom: 14px;">
+        <div style="font-size: 0.85em; color: #666; margin-bottom: 4px;">櫃檯搜尋號碼（手機）</div>
+        <div id="mc-phone" style="font-size: 2em; font-weight: 900; letter-spacing: 2px; color: #2c3e50;">0900-000-000</div>
+      </div>
+      <div style="font-size: 0.95em; margin-bottom: 16px;">累積消費：<strong id="mc-spent">$0</strong></div>
+      <button id="btn-close-member-card" style="background: white; color: #6c3483;">關閉名片</button>
+    </div>
+  </div>
+
+  <!-- 滿版提示 1：現場點餐未結帳提醒 -->
+  <div id="unpaid-overlay" class="modal-overlay center hidden" style="background: rgba(220, 53, 69, 0.96); z-index: 9998; flex-direction: column; color: white; text-align: center; padding: 24px;">
+    <h1 style="font-size: 3.2em; margin: 0 0 8px 0;">💳</h1>
+    <h2 style="margin: 0 0 12px 0;">請先至櫃檯結帳！</h2>
+    <p style="font-size: 1.1em; line-height: 1.7; margin-bottom: 22px;">
+      您的餐點尚未送入廚房製作。<br>
+      請至櫃檯報手機後三碼：
+      <strong id="unpaid-phone-suffix" style="font-size: 1.6em; background: white; color: #dc3545; padding: 2px 12px; border-radius: 6px; margin-left: 4px;">---</strong><br>
+      應付金額：<strong id="unpaid-amount" style="font-size: 1.35em;">$0</strong>
+    </p>
+    <button id="btn-close-unpaid" style="background: white; color: #dc3545; font-size: 1.1em; max-width: 240px;">我知道了，前往結帳</button>
+  </div>
+
+  <!-- 滿版提示 2：餐點完成綠屏與音效 -->
+  <audio id="sound-ready" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" preload="auto"></audio>
+  <div id="ready-overlay" class="modal-overlay center hidden" style="background: rgba(40, 167, 69, 0.96); z-index: 9999; flex-direction: column; color: white; text-align: center; padding: 24px;">
+    <h1 style="font-size: 3.2em; margin: 0 0 8px 0;">✅</h1>
+    <h2 style="margin: 0 0 12px 0;">您的餐點已完成！</h2>
+    <p style="font-size: 1.15em; margin-bottom: 24px;">請依您的號碼牌或手機後三碼前往櫃檯取餐，謝謝！</p>
+    <button id="btn-close-ready" style="background: white; color: #28a745; font-size: 1.15em; max-width: 220px;">我知道了</button>
+  </div>
+
+  <script type="module" src="./index.js"></script>
+</body>
+</html>

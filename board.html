@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>即時取餐叫號看板 (TV) - 早餐店</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+      margin: 0;
+      padding: 18px;
+      background: #14191f;
+      color: white;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* 頂部資訊列 */
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #222b35;
+      padding: 14px 24px;
+      border-radius: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+      gap: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+    }
+    .top-bar h1 { margin: 0; font-size: 1.9em; letter-spacing: 1px; }
+    .controls { display: flex; align-items: center; gap: 14px; }
+    .clock { font-size: 1.8em; font-weight: bold; color: #f1c40f; font-variant-numeric: tabular-nums; }
+    select, .btn-tv {
+      padding: 8px 14px;
+      font-size: 1em;
+      border-radius: 8px;
+      font-weight: bold;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-tv { background: #34495e; color: white; }
+    .btn-tv:hover { background: #46637f; }
+
+    /* 三欄智慧電視網格 */
+    .board-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 18px;
+      min-height: 0;
+    }
+    @media (max-width: 900px) {
+      body { height: auto; overflow: auto; }
+      .board-grid { grid-template-columns: 1fr; }
+    }
+
+    .section-box {
+      background: #1f2730;
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.3);
+    }
+    .box-dinein { border-top: 8px solid #3498db; }
+    .box-takeout { border-top: 8px solid #fd7e14; }
+    .box-online { border-top: 8px solid #2ecc71; }
+
+    .section-title {
+      text-align: center;
+      font-size: 1.65em;
+      margin: 0 0 16px 0;
+      padding-bottom: 12px;
+      border-bottom: 2px dashed #445261;
+    }
+    .sub-hint { display: block; font-size: 0.62em; color: #bdc3c7; font-weight: normal; margin-top: 4px; }
+
+    .number-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+      gap: 14px;
+      align-content: start;
+    }
+
+    .number-card {
+      text-align: center;
+      padding: 20px 8px;
+      border-radius: 12px;
+      font-size: 2.8em;
+      font-weight: 900;
+      letter-spacing: 2px;
+      box-shadow: 0 6px 12px rgba(0,0,0,0.35);
+      animation: popIn 0.45s ease-out;
+    }
+    .card-dinein { background: linear-gradient(135deg, #2980b9, #3498db); color: #fff; }
+    .card-takeout { background: linear-gradient(135deg, #d35400, #e67e22); color: #fff; }
+    .card-online { background: linear-gradient(135deg, #219150, #2ecc71); color: #fff; }
+
+    .empty-msg {
+      grid-column: 1 / -1;
+      text-align: center;
+      color: #7f8c8d;
+      padding: 45px 0;
+      font-size: 1.25em;
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.7); opacity: 0; }
+      60% { transform: scale(1.08); }
+      100% { transform: scale(1); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="top-bar">
+    <h1>📢 餐點已完成・請依號碼取餐</h1>
+    <div class="controls">
+      <div id="tv-clock" class="clock">--:--</div>
+      <select id="board-store-select">
+        <option value="1_鳳山">創始本店 (1_鳳山)</option>
+        <option value="2_屏東">分店 (2_屏東)</option>
+      </select>
+      <button id="btn-fullscreen" class="btn-tv">🖥️ 全螢幕</button>
+    </div>
+  </div>
+
+  <div class="board-grid">
+    <!-- 欄 1：內用號碼牌 -->
+    <div class="section-box box-dinein">
+      <h2 class="section-title" style="color: #5dade2;">
+        🍽️ 內用取餐
+        <span class="sub-hint">請核對您的號碼牌</span>
+      </h2>
+      <div id="dinein-ready-list" class="number-grid">
+        <div class="empty-msg">載入中...</div>
+      </div>
+    </div>
+
+    <!-- 欄 2：現場外帶 & 電話訂餐 -->
+    <div class="section-box box-takeout">
+      <h2 class="section-title" style="color: #ffa502;">
+        🥡 現場 / 電話外帶
+        <span class="sub-hint">請核對手機後三碼或單號</span>
+      </h2>
+      <div id="takeout-ready-list" class="number-grid">
+        <div class="empty-msg">載入中...</div>
+      </div>
+    </div>
+
+    <!-- 欄 3：網路預訂 -->
+    <div class="section-box box-online">
+      <h2 class="section-title" style="color: #2ecc71;">
+        🌐 網路預訂
+        <span class="sub-hint">請核對手機後三碼</span>
+      </h2>
+      <div id="online-ready-list" class="number-grid">
+        <div class="empty-msg">載入中...</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
+    import { getFirestore, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js";
+
+    // TODO: 請替換為您的 Firebase 專案設定
+    const firebaseConfig = {
+  apiKey: "AIzaSyDjz0VUwlzRaxchvxVz-uWmOcCbEWUlKho",
+  authDomain: "wallet-2026pos.firebaseapp.com",
+  projectId: "wallet-2026pos"
+};
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore();
+
+    // 即時時鐘
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('tv-clock').innerText =
+        now.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+    }
+    updateClock();
+    setInterval(updateClock, 10000);
+
+    // 智慧電視全螢幕切換
+    document.getElementById('btn-fullscreen').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    });
+
+    const storeSelect = document.getElementById('board-store-select');
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramStore = urlParams.get('store');
+    if (paramStore) storeSelect.value = paramStore;
+
+    let unsubBoard = null;
+
+    function listenBoard(storeId) {
+      if (unsubBoard) unsubBoard();
+      const boardRef = collection(db, "branches", storeId, "ready_board");
+
+      unsubBoard = onSnapshot(boardRef, (snapshot) => {
+        const dineinEl = document.getElementById('dinein-ready-list');
+        const takeoutEl = document.getElementById('takeout-ready-list');
+        const onlineEl = document.getElementById('online-ready-list');
+
+        const items = [];
+        snapshot.forEach(docSnap => items.push(docSnap.data()));
+        // 依更新時間排序（最新完成的放最前面）
+        items.sort((a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0));
+
+        dineinEl.innerHTML = '';
+        takeoutEl.innerHTML = '';
+        onlineEl.innerHTML = '';
+
+        let cDinein = 0, cTakeout = 0, cOnline = 0;
+
+        items.forEach(data => {
+          if (data.source === 'onsite_dinein') {
+            dineinEl.innerHTML += `<div class="number-card card-dinein">${data.code}</div>`;
+            cDinein++;
+          } else if (data.source === 'onsite_takeout' || data.source === 'offline') {
+            takeoutEl.innerHTML += `<div class="number-card card-takeout">${data.code}</div>`;
+            cTakeout++;
+          } else {
+            onlineEl.innerHTML += `<div class="number-card card-online">${data.code}</div>`;
+            cOnline++;
+          }
+        });
+
+        if (cDinein === 0) dineinEl.innerHTML = '<div class="empty-msg">目前無待取餐號碼</div>';
+        if (cTakeout === 0) takeoutEl.innerHTML = '<div class="empty-msg">目前無待取餐號碼</div>';
+        if (cOnline === 0) onlineEl.innerHTML = '<div class="empty-msg">目前無待取餐號碼</div>';
+      });
+    }
+
+    storeSelect.addEventListener('change', (e) => listenBoard(e.target.value));
+    listenBoard(storeSelect.value);
+  </script>
+</body>
+</html>
