@@ -1,26 +1,18 @@
-// ==========================================
-// 0. 自動跳出 LINE 內建瀏覽器（避免 Google 登入報錯 missing initial state）
-// ==========================================
-(function forceExternalBrowser() {
-  const ua = navigator.userAgent || '';
-  const isLine = /Line/i.test(ua);
-  const currentUrl = new URL(window.location.href);
-
-  // 若在 LINE 內建瀏覽器開啟，且網址尚未包含 openExternalBrowser=1，自動補上參數強制喚醒外部瀏覽器
-  if (isLine && currentUrl.searchParams.get('openExternalBrowser') !== '1') {
-    currentUrl.searchParams.set('openExternalBrowser', '1');
-    window.location.replace(currentUrl.toString());
-  }
-})();
-
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
+import {
+  getAuth, signInWithPopup, signInAnonymously, GoogleAuthProvider,
+  onAuthStateChanged, signOut
+} from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, getDocs, collection, addDoc, setDoc, updateDoc, deleteDoc,
   onSnapshot, query, where, runTransaction, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js";
 
-// TODO: 請替換為您的 Firebase 專案設定
+// ==========================================
+// 0. 專案設定區（請填入您的 LINE LIFF ID 與 Firebase 設定）
+// ==========================================
+const MY_LIFF_ID = "2013111851-nktf332c"; // TODO: 替換為步驟一取得的 LIFF ID（例：2001234567-AbCdEfGh）
+
 const firebaseConfig = {
   apiKey: "AIzaSyDjz0VUwlzRaxchvxVz-uWmOcCbEWUlKho",
   authDomain: "wallet-2026pos.firebaseapp.com",
@@ -40,6 +32,8 @@ const paramStore = urlParams.get('store');
 const isOnsiteMode = urlParams.get('mode') === 'onsite';
 
 let currentStoreId = paramStore || '1_鳳山';
+let activeMemberId = null; // 統一會員識別碼（LINE 環境為 LINE userId；網頁環境為 Google uid）
+let isLiffEnvironment = false;
 let appInitialized = false;
 
 let unsubUser = null;
@@ -133,7 +127,7 @@ function handleStoreChange(newStoreId) {
     renderCart();
   }
 
-  if (auth.currentUser) {
+  if (activeMemberId) {
     loadStoreMenu();
     listenToTimeSlots();
   }
@@ -144,30 +138,125 @@ document.getElementById('customer-store-select')?.addEventListener('change', (e)
 document.getElementById('app-store-select')?.addEventListener('change', (e) => handleStoreChange(e.target.value));
 
 // ==========================================
-// 3. Google 登入（含社群內建瀏覽器防呆提示）與登出
+// 3. 雙軌登入引擎（LINE LIFF 自動無感登入 ＋ 網頁版 Google 登入備援）
 // ==========================================
-document.getElementById('btn-google-login').addEventListener('click', async () => {
-  const ua = navigator.userAgent || '';
-  if (/FBAN|FBAV|Instagram/i.test(ua)) {
-    alert("⚠️ 偵測到您正在使用社群軟體內建瀏覽器，可能會導致 Google 登入失敗。\n\n請點擊右上角「⋯」圖示，選擇「在外部瀏覽器中開啟（Safari / Chrome）」後再點餐！");
+async function startAppAuth() {
+  // 檢查是否有載入 LIFF SDK 且已填入 LIFF ID
+  if (window.liff && MY_LIFF_ID && MY_LIFF_ID !== "YOUR_LIFF_ID") {
+    try {
+      await window.liff.init({ liffId: MY_LIFF_ID });
+
+      // 若在 LINE 內建瀏覽器中開啟，直接自動登入，完全不跳出 LINE
+      if (window.liff.isInClient()) {
+        isLiffEnvironment = true;
+        if (!window.liff.isLoggedIn()) {
+          window.liff.login({ redirectUri: window.location.href });
+          return;
+        }
+
+        const profile = await window.liff.getProfile();
+        // 背景建立 Firebase 匿名連線以通過 Firestore 安全規則驗證
+        if (!auth.currentUser) {
+          await signInAnonymously(auth);
+        }
+
+        await bootstrapMemberSession({
+          memberId: profile.userId,
+          displayName: profile.displayName || 'LINE 顧客',
+          email: '',
+          loginProvider: 'line'
+        });
+        return;
+      }
+    } catch (err) {
+      console.error("LINE LIFF 初始化失敗，退回網頁登入模式：", err);
+    }
+  }
+
+  // 非 LINE 內建瀏覽器（電腦或外部 Safari/Chrome）：走原本 Google 登入監聽
+  onAuthStateChanged(auth, async (user) => {
+    if (isLiffEnvironment) return;
+    if (user && !user.isAnonymous) {
+      await bootstrapMemberSession({
+        memberId: user.uid,
+        displayName: user.displayName || '顧客',
+        email: user.email || '',
+        loginProvider: 'google'
+      });
+    } else {
+      cleanupListeners();
+      document.getElementById('login-section')?.classList.remove('hidden');
+      document.getElementById('main-app')?.classList.add('hidden');
+      document.getElementById('phone-modal')?.classList.add('hidden');
+    }
+  });
+}
+
+async function bootstrapMemberSession({ memberId, displayName, email, loginProvider }) {
+  activeMemberId = memberId;
+  const userRef = doc(db, "users", memberId);
+  const userSnap = await getDoc(userRef);
+
+  if (!userSnap.exists()) {
+    await setDoc(userRef, {
+      name: displayName,
+      email: email,
+      loginProvider: loginProvider,
+      phone: '',
+      totalSpent: 0,
+      globalPoints: 0,
+      noShowCount: 0,
+      isBlacklisted: false,
+      role: 'customer',
+      createdAt: serverTimestamp()
+    });
+  } else if (userSnap.data().isBlacklisted === true) {
+    alert("抱歉，您的帳號目前已被限制使用線上點餐功能，請直接至門市現場點餐。");
+    handleLogout();
     return;
   }
 
+  document.getElementById('login-section')?.classList.add('hidden');
+  document.getElementById('main-app')?.classList.remove('hidden');
+
+  // 在 LINE 內建視窗中隱藏登出按鈕（或改為關閉視窗），符合原生操作習慣
+  const logoutBtn = document.getElementById('btn-logout');
+  if (logoutBtn && isLiffEnvironment) {
+    logoutBtn.innerText = '關閉';
+  }
+
+  if (!appInitialized) {
+    appInitialized = true;
+    listenToUserProfile(memberId);
+    listenToMarketingConfig();
+    listenToUserCoupons(memberId);
+    loadStoreMenu();
+    listenToTimeSlots();
+    listenToUserOrders(memberId);
+    initDateSelector();
+  }
+}
+
+function handleLogout() {
+  if (isLiffEnvironment && window.liff) {
+    window.liff.closeWindow();
+  } else {
+    signOut(auth);
+  }
+}
+
+document.getElementById('btn-google-login')?.addEventListener('click', async () => {
   try {
     await signInWithPopup(auth, provider);
   } catch (error) {
-    console.error("Google 登入錯誤:", error.code, error.message);
-    if (error.code === 'auth/popup-blocked' || error.message?.includes('missing initial state')) {
-      alert("登入視窗被瀏覽器阻擋或儲存空間受限！\n\n請點擊右上角選單，改用手機預設的 Safari 或 Chrome 瀏覽器開啟網頁後再登入。");
-    } else if (error.code === 'auth/unauthorized-domain') {
-      alert("網域尚未授權，請聯絡店家處理。");
-    } else if (error.code !== 'auth/popup-closed-by-user') {
-      alert("登入失敗，請重新整理網頁後再試一次。");
+    if (error.code !== 'auth/popup-closed-by-user') {
+      console.error("Google 登入錯誤:", error);
+      alert("登入失敗，請確認網路連線或改用 LINE 開啟點餐。");
     }
   }
 });
 
-document.getElementById('btn-logout')?.addEventListener('click', () => signOut(auth));
+document.getElementById('btn-logout')?.addEventListener('click', handleLogout);
 
 function cleanupListeners() {
   if (unsubUser) { unsubUser(); unsubUser = null; }
@@ -178,77 +267,36 @@ function cleanupListeners() {
   if (unsubCalendar) { unsubCalendar(); unsubCalendar = null; }
   if (unsubDailySlots) { unsubDailySlots(); unsubDailySlots = null; }
   if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+  activeMemberId = null;
   appInitialized = false;
 }
 
-onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    const userRef = doc(db, "users", user.uid);
-    const userSnap = await getDoc(userRef);
-
-    if (!userSnap.exists()) {
-      await setDoc(userRef, {
-        name: user.displayName || '顧客',
-        email: user.email || '',
-        phone: '',
-        totalSpent: 0,
-        globalPoints: 0,
-        noShowCount: 0,
-        isBlacklisted: false,
-        role: 'customer',
-        createdAt: serverTimestamp()
-      });
-    } else if (userSnap.data().isBlacklisted === true) {
-      alert("抱歉，您的帳號目前已被限制使用線上點餐功能，請直接至門市現場點餐。");
-      signOut(auth);
-      return;
-    }
-
-    document.getElementById('login-section')?.classList.add('hidden');
-    document.getElementById('main-app')?.classList.remove('hidden');
-
-    if (!appInitialized) {
-      appInitialized = true;
-      listenToUserProfile(user.uid);
-      listenToMarketingConfig();
-      listenToUserCoupons(user.uid);
-      loadStoreMenu();
-      listenToTimeSlots();
-      listenToUserOrders(user.uid);
-      initDateSelector();
-    }
-  } else {
-    cleanupListeners();
-    document.getElementById('login-section')?.classList.remove('hidden');
-    document.getElementById('main-app')?.classList.add('hidden');
-    document.getElementById('phone-modal')?.classList.add('hidden');
-  }
-});
+// 啟動登入流程
+startAppAuth();
 
 // ==========================================
 // 4. 會員資料、手機綁定與生日月份設定
 // ==========================================
-function listenToUserProfile(uid) {
+function listenToUserProfile(memberId) {
   if (unsubUser) unsubUser();
-  unsubUser = onSnapshot(doc(db, "users", uid), (snap) => {
+  unsubUser = onSnapshot(doc(db, "users", memberId), (snap) => {
     if (!snap.exists()) return;
     const data = snap.data();
 
     if (data.isBlacklisted === true) {
       alert("抱歉，您的帳號目前已被限制使用線上點餐功能，請直接至門市現場點餐。");
-      signOut(auth);
+      handleLogout();
       return;
     }
 
     userProfile = {
-      name: data.name || auth.currentUser?.displayName || '顧客',
+      name: data.name || '顧客',
       phone: data.phone || '',
       totalSpent: data.totalSpent || 0,
       birthMonth: data.birthMonth || null,
       isBlacklisted: false
     };
 
-    // 若尚未綁定手機號碼，顯示強制綁定視窗
     const phoneModal = document.getElementById('phone-modal');
     if (phoneModal) {
       if (!userProfile.phone) {
@@ -273,6 +321,7 @@ function listenToUserProfile(uid) {
 }
 
 document.getElementById('btn-save-phone')?.addEventListener('click', async () => {
+  if (!activeMemberId) return;
   const phoneVal = document.getElementById('input-user-phone')?.value.trim() || '';
   const bdayVal = document.getElementById('input-user-bday-month')?.value || '';
   if (!/^09\d{8}$/.test(phoneVal)) {
@@ -285,7 +334,7 @@ document.getElementById('btn-save-phone')?.addEventListener('click', async () =>
   const btn = document.getElementById('btn-save-phone');
   btn.disabled = true;
   try {
-    await setDoc(doc(db, "users", auth.currentUser.uid), payload, { merge: true });
+    await setDoc(doc(db, "users", activeMemberId), payload, { merge: true });
     alert("綁定成功！歡迎開始點餐。");
   } catch (err) {
     console.error("綁定失敗", err);
@@ -296,13 +345,14 @@ document.getElementById('btn-save-phone')?.addEventListener('click', async () =>
 });
 
 document.getElementById('btn-open-bday-set')?.addEventListener('click', async () => {
+  if (!activeMemberId) return;
   const input = prompt("請輸入您的出生月份（1～12 的數字）。\n⚠️ 注意：送出後將鎖定不可修改，每年壽星月自動發送生日禮！");
   if (input === null) return;
   const m = parseInt(input.trim(), 10);
   if (isNaN(m) || m < 1 || m > 12) return alert("請輸入 1 到 12 之間的正確月份！");
 
   try {
-    await setDoc(doc(db, "users", auth.currentUser.uid), { birthMonth: m }, { merge: true });
+    await setDoc(doc(db, "users", activeMemberId), { birthMonth: m }, { merge: true });
     alert(`🎂 已鎖定您為 ${m} 月壽星！`);
   } catch (err) {
     console.error("設定生日失敗", err);
@@ -329,9 +379,9 @@ function listenToMarketingConfig() {
   });
 }
 
-function listenToUserCoupons(uid) {
+function listenToUserCoupons(memberId) {
   if (unsubCoupons) unsubCoupons();
-  unsubCoupons = onSnapshot(collection(db, "users", uid, "coupons"), (snap) => {
+  unsubCoupons = onSnapshot(collection(db, "users", memberId, "coupons"), (snap) => {
     userCoupons = [];
     snap.forEach(d => userCoupons.push({ id: d.id, ...d.data() }));
     updateCouponBadgeAndSelect();
@@ -346,7 +396,6 @@ async function renderUserStatusAndRewards() {
   if (greetingEl) greetingEl.innerText = `哈囉，${userProfile.name}`;
   if (pointsEl) pointsEl.innerText = `累積消費：$${spent}`;
 
-  // 計算會員等級
   const sortedLevels = [...marketingConfig.levels].sort((a, b) => (a.threshold || 0) - (b.threshold || 0));
   let currentLevel = sortedLevels[0];
   let nextLevel = null;
@@ -376,7 +425,6 @@ async function renderUserStatusAndRewards() {
     }
   }
 
-  // 渲染成就徽章
   const badgesEl = document.getElementById('user-badges');
   if (badgesEl) {
     const unlocked = marketingConfig.achievements.filter(a => spent >= (a.threshold || 0));
@@ -385,25 +433,23 @@ async function renderUserStatusAndRewards() {
       : '<span class="badge">👶 早餐初心</span>';
   }
 
-  // 自動發券檢查（升級禮、本月活動券、當月壽星禮）
-  if (auth.currentUser && userProfile.phone) {
-    await checkAndIssueAutoCoupons(auth.currentUser.uid, sortedLevels, spent);
+  if (activeMemberId && userProfile.phone) {
+    await checkAndIssueAutoCoupons(activeMemberId, sortedLevels, spent);
   }
 }
 
-async function checkAndIssueAutoCoupons(uid, sortedLevels, spent) {
+async function checkAndIssueAutoCoupons(memberId, sortedLevels, spent) {
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   const ymKey = `${year}-${String(month).padStart(2, '0')}`;
   const endOfMonth = new Date(year, month, 0).toLocaleDateString('en-CA');
 
-  // 1. 等級達成禮（每人每級限領一次）
   for (let i = 0; i < sortedLevels.length; i++) {
     const lv = sortedLevels[i];
     if (spent >= (lv.threshold || 0) && lv.rewardType && lv.rewardType !== 'none' && lv.rewardTitle) {
       const couponDocId = `level_${i}_${lv.threshold}`;
-      const cRef = doc(db, "users", uid, "coupons", couponDocId);
+      const cRef = doc(db, "users", memberId, "coupons", couponDocId);
       const cSnap = await getDoc(cRef);
       if (!cSnap.exists()) {
         await setDoc(cRef, {
@@ -420,11 +466,10 @@ async function checkAndIssueAutoCoupons(uid, sortedLevels, spent) {
     }
   }
 
-  // 2. 每月活動券
   const monthCfg = marketingConfig.monthlyCoupons?.[String(month)] || marketingConfig.monthlyCoupons?.[ymKey];
   if (monthCfg && monthCfg.enabled && monthCfg.title) {
     const mCouponId = `monthly_${ymKey}`;
-    const mRef = doc(db, "users", uid, "coupons", mCouponId);
+    const mRef = doc(db, "users", memberId, "coupons", mCouponId);
     const mSnap = await getDoc(mRef);
     if (!mSnap.exists()) {
       await setDoc(mRef, {
@@ -440,11 +485,10 @@ async function checkAndIssueAutoCoupons(uid, sortedLevels, spent) {
     }
   }
 
-  // 3. 壽星生日禮
   const bGift = marketingConfig.birthdayGift;
   if (bGift && bGift.enabled && userProfile.birthMonth === month && bGift.title) {
     const bCouponId = `bday_${year}_${month}`;
-    const bRef = doc(db, "users", uid, "coupons", bCouponId);
+    const bRef = doc(db, "users", memberId, "coupons", bCouponId);
     const bSnap = await getDoc(bRef);
     if (!bSnap.exists()) {
       await setDoc(bRef, {
@@ -588,7 +632,6 @@ function renderCustomerMenu() {
     return;
   }
 
-  // 依分類分組渲染
   const grouped = {};
   filtered.forEach(item => {
     const cat = item.category || '其他';
@@ -671,7 +714,6 @@ document.getElementById('customer-menu-list')?.addEventListener('click', (e) => 
     });
   }
 
-  // 取消勾選狀態方便下次選擇
   checkedAddons.forEach(chk => { chk.checked = false; });
   renderCart();
 });
@@ -706,13 +748,11 @@ function renderCart() {
   const totalQty = cart.reduce((sum, i) => sum + i.qty, 0);
   const { subtotal, discountAmount, finalTotal, appliedCoupon } = calculateCartSummary();
 
-  // 更新浮動按鈕徽章
   const floatCountEl = document.getElementById('float-cart-count') || document.getElementById('cart-count');
   const floatTotalEl = document.getElementById('float-cart-total');
   if (floatCountEl) floatCountEl.innerText = totalQty;
   if (floatTotalEl) floatTotalEl.innerText = `$${finalTotal}`;
 
-  // 更新購物車彈窗明細（含紫色 [分類] 標籤）
   const cartItemsEl = document.getElementById('cart-items');
   if (cartItemsEl) {
     if (cart.length === 0) {
@@ -787,7 +827,6 @@ function initDateSelector() {
   const dateSelect = document.getElementById('pickup-date-select');
   const timeWrap = document.getElementById('pickup-time-wrapper');
 
-  // 若為店內掃碼現場點餐 (?mode=onsite)，隱藏預約日期/時段選單
   if (isOnsiteMode) {
     if (timeWrap) timeWrap.classList.add('hidden');
     return;
@@ -853,7 +892,6 @@ function renderTimeSlotOptions() {
 
   const slots = Object.keys(slotQuotaMap).sort();
   if (slots.length === 0) {
-    // 預設時段備援
     const fallbackSlots = ['06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00'];
     timeSelect.innerHTML = fallbackSlots.map(t => `<option value="${t}">${t}（可預訂）</option>`).join('');
     return;
@@ -886,14 +924,13 @@ function renderTimeSlotOptions() {
 // ==========================================
 document.getElementById('btn-checkout')?.addEventListener('click', async () => {
   if (cart.length === 0) return alert("購物車是空的！");
-  if (!userProfile.phone) {
+  if (!activeMemberId || !userProfile.phone) {
     document.getElementById('phone-modal')?.classList.remove('hidden');
     return alert("請先綁定手機號碼再結帳！");
   }
 
   const { subtotal, discountAmount, finalTotal, appliedCoupon } = calculateCartSummary();
 
-  // 檢查平日限定券限制
   const targetDateStr = isOnsiteMode
     ? new Date().toLocaleDateString('en-CA')
     : (document.getElementById('pickup-date-select')?.value || new Date().toLocaleDateString('en-CA'));
@@ -916,11 +953,10 @@ document.getElementById('btn-checkout')?.addEventListener('click', async () => {
     } : null;
 
     if (isOnsiteMode) {
-      // 店內掃碼現場點餐（免搶時段，直接寫入）
       const nowTime = new Date().toTimeString().slice(0, 5);
       await addDoc(collection(db, "orders"), {
         storeId: currentStoreId,
-        uid: auth.currentUser.uid,
+        uid: activeMemberId,
         customerName: userProfile.name,
         phone: userProfile.phone,
         source: "onsite",
@@ -934,7 +970,7 @@ document.getElementById('btn-checkout')?.addEventListener('click', async () => {
       });
 
       if (appliedCoupon) {
-        await updateDoc(doc(db, "users", auth.currentUser.uid, "coupons", appliedCoupon.id), {
+        await updateDoc(doc(db, "users", activeMemberId, "coupons", appliedCoupon.id), {
           isUsed: true,
           usedAt: serverTimestamp()
         });
@@ -942,7 +978,6 @@ document.getElementById('btn-checkout')?.addEventListener('click', async () => {
 
       alert("🎉 現場訂單已送出！請稍候叫號取餐。");
     } else {
-      // 預約時段防超賣 Transaction
       const time = document.getElementById('pickup-time-select')?.value;
       if (!time) {
         btn.disabled = false;
@@ -980,7 +1015,7 @@ document.getElementById('btn-checkout')?.addEventListener('click', async () => {
 
         transaction.set(newOrderRef, {
           storeId: currentStoreId,
-          uid: auth.currentUser.uid,
+          uid: activeMemberId,
           customerName: userProfile.name,
           phone: userProfile.phone,
           source: "online",
@@ -994,7 +1029,7 @@ document.getElementById('btn-checkout')?.addEventListener('click', async () => {
         });
 
         if (appliedCoupon) {
-          const couponRef = doc(db, "users", auth.currentUser.uid, "coupons", appliedCoupon.id);
+          const couponRef = doc(db, "users", activeMemberId, "coupons", appliedCoupon.id);
           transaction.update(couponRef, { isUsed: true, usedAt: serverTimestamp() });
         }
       });
@@ -1024,16 +1059,15 @@ document.getElementById('btn-checkout')?.addEventListener('click', async () => {
 // ==========================================
 // 10. 即時訂單追蹤、退單重改與綠色取餐提醒
 // ==========================================
-function listenToUserOrders(uid) {
+function listenToUserOrders(memberId) {
   if (unsubOrders) unsubOrders();
 
-  const q = query(collection(db, "orders"), where("uid", "==", uid));
+  const q = query(collection(db, "orders"), where("uid", "==", memberId));
   unsubOrders = onSnapshot(q, (snapshot) => {
     const orders = [];
     snapshot.forEach(d => orders.push({ id: d.id, ...d.data() }));
     orders.sort((a, b) => (b.pickupTime || '').localeCompare(a.pickupTime || ''));
 
-    // 檢查是否有剛完成的 ready 訂單，觸發滿版綠色取餐提醒
     const readyOrder = orders.find(o => o.status === 'ready');
     const pickupAlert = document.getElementById('pickup-alert-overlay');
     if (readyOrder && pickupAlert) {
@@ -1133,7 +1167,6 @@ document.getElementById('orders-list')?.addEventListener('click', async (e) => {
       return alert("廚房已開始製作或已完成，無法線上修改！");
     }
 
-    // 退回購物車並保留分類與配料
     cart = (order.items || []).map(i => ({
       cartKey: i.cartKey || `${i.id}__${i.addonsText || ''}`,
       id: i.id,
@@ -1145,9 +1178,8 @@ document.getElementById('orders-list')?.addEventListener('click', async (e) => {
       qty: i.qty
     }));
 
-    // 若原單有使用優待券，自動返還
-    if (order.couponUsed?.id) {
-      await updateDoc(doc(db, "users", auth.currentUser.uid, "coupons", order.couponUsed.id), {
+    if (order.couponUsed?.id && activeMemberId) {
+      await updateDoc(doc(db, "users", activeMemberId, "coupons", order.couponUsed.id), {
         isUsed: false
       });
       selectedCouponId = order.couponUsed.id;

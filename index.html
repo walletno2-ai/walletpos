@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>線上點餐 - 早餐店</title>
+  <!-- 引入 LINE 官方 LIFF SDK -->
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -33,6 +35,7 @@
     }
     button:disabled { background-color: #ccc !important; cursor: not-allowed; }
     .btn-primary { background-color: #8e44ad; color: white; }
+    .btn-line { background-color: #06c755; color: white; }
     .btn-danger { background-color: #dc3545; color: white; }
 
     /* 頂部操作列 */
@@ -224,7 +227,7 @@
 </head>
 <body>
 
-  <!-- 登入畫面 -->
+  <!-- LINE 登入區塊（取代原本 Google 登入） -->
   <div id="login-section" class="card" style="text-align: center; margin-top: 50px; padding: 28px 20px;">
     <h2 style="margin-top: 0;">🍳 歡迎光臨線上點餐</h2>
     <div style="margin-bottom: 18px; text-align: left;">
@@ -233,8 +236,8 @@
         <option value="">載入門市清單中...</option>
       </select>
     </div>
-    <p style="color: #666; font-size: 0.92em;">使用 Google 一鍵登入即可累積會員消費與領取優待券</p>
-    <button id="btn-google-login" class="btn-primary" style="font-size: 1.05em; padding: 12px;">使用 Google 一鍵登入</button>
+    <p id="login-status-text" style="color: #666; font-size: 0.92em;">使用 LINE 帳號登入即可累積會員消費與領取優待券</p>
+    <button id="btn-line-login" class="btn-line" style="font-size: 1.05em; padding: 12px;">使用 LINE 帳號登入</button>
   </div>
 
   <!-- 點餐主畫面 -->
@@ -248,7 +251,7 @@
       <button id="btn-my-orders" class="nav-btn" style="background: #17a2b8;">📋 訂單</button>
       <button id="btn-my-coupons" class="nav-btn" style="background: #e67e22;">🎟️ 優待券</button>
       <button id="btn-member-card" class="nav-btn" style="background: #28a745;">🪪 會員卡</button>
-      <button id="btn-logout" class="nav-btn" style="background: #6c757d;">登出</button>
+      <button id="btn-logout" class="nav-btn" style="background: #6c757d;">關閉</button>
     </div>
 
     <!-- 黑名單警告 -->
@@ -260,7 +263,7 @@
     <div class="card status-card">
       <div class="status-header">
         <div style="color: #666; font-size: 0.88em;">
-          目前稱號<br>
+          目前稱號（<span id="user-greeting">會員</span>）<br>
           <span class="level-name">👑 <span id="user-level-name">早餐新手</span></span>
         </div>
         <div class="spent-box">
