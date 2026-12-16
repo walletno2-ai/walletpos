@@ -137,21 +137,23 @@ const PrinterService = {
   },
 
   // 繪製 80mm (576px) 高對比黑白廚單圖片
+  // 繪製 80mm (576px) 特大字體高對比黑白廚單圖片
   buildReceiptImage(order) {
     const width = 576;
     const grouped = groupAndSortItems(order.items || []);
     const couponNote = getCouponText(order);
 
-    let totalHeight = 270;
+    // 動態計算畫布總高度（配合特大字體加大行高與切紙留白）
+    let totalHeight = 310;
     grouped.forEach((g, gIdx) => {
-      if (gIdx > 0) totalHeight += 24;
+      if (gIdx > 0) totalHeight += 30;
       g.items.forEach(item => {
-        totalHeight += 46;
-        if (item.addonsText) totalHeight += 32;
+        totalHeight += 62;
+        if (item.addonsText) totalHeight += 42;
       });
     });
-    if (couponNote) totalHeight += 68;
-    totalHeight += 120;
+    if (couponNote) totalHeight += 84;
+    totalHeight += 150;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -166,10 +168,10 @@ const PrinterService = {
     const drawDashed = (yPos) => {
       ctx.save();
       ctx.beginPath();
-      ctx.setLineDash([10, 8]);
-      ctx.lineWidth = 3;
-      ctx.moveTo(16, yPos);
-      ctx.lineTo(width - 16, yPos);
+      ctx.setLineDash([12, 8]);
+      ctx.lineWidth = 4;
+      ctx.moveTo(12, yPos);
+      ctx.lineTo(width - 12, yPos);
       ctx.stroke();
       ctx.restore();
     };
@@ -177,10 +179,10 @@ const PrinterService = {
     const drawThinLine = (yPos) => {
       ctx.save();
       ctx.beginPath();
-      ctx.setLineDash([4, 6]);
-      ctx.lineWidth = 1.5;
-      ctx.moveTo(24, yPos);
-      ctx.lineTo(width - 24, yPos);
+      ctx.setLineDash([5, 6]);
+      ctx.lineWidth = 2;
+      ctx.moveTo(20, yPos);
+      ctx.lineTo(width - 20, yPos);
       ctx.stroke();
       ctx.restore();
     };
@@ -193,84 +195,85 @@ const PrinterService = {
         ? `【現場外帶】後三碼 *${code}`
         : `【網路預訂】*${code}`;
 
-    // 門市標題
+    // 門市標題（放大至 32px）
     ctx.textAlign = 'center';
-    ctx.font = "bold 26px 'Microsoft JhengHei', sans-serif";
+    ctx.font = "bold 32px 'Microsoft JhengHei', sans-serif";
     ctx.fillText(`門市：${order.storeId || currentStoreId || ''}`, width / 2, y);
-    y += 38;
+    y += 46;
 
-    // 黑底白字超大單號
+    // 黑底白字超大單號（放大至 46px）
     ctx.fillStyle = '#000000';
-    ctx.fillRect(16, y, width - 32, 62);
+    ctx.fillRect(12, y, width - 24, 74);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = "bold 36px 'Microsoft JhengHei', sans-serif";
-    ctx.fillText(typeLabel, width / 2, y + 13);
-    y += 74;
+    ctx.font = "bold 46px 'Microsoft JhengHei', sans-serif";
+    ctx.fillText(typeLabel, width / 2, y + 14);
+    y += 88;
 
-    // 取餐時間與出單時間
+    // 取餐時間與出單時間（放大至 28px）
     ctx.fillStyle = '#000000';
-    ctx.font = "22px 'Microsoft JhengHei', sans-serif";
+    ctx.font = "bold 28px 'Microsoft JhengHei', sans-serif";
     const nowTime = new Date().toLocaleTimeString('zh-TW', { hour12: false });
     ctx.fillText(`取餐：${order.pickupTime || ''} ｜ 出單：${nowTime}`, width / 2, y);
-    y += 34;
+    y += 42;
 
     drawDashed(y);
-    y += 18;
+    y += 22;
 
-    // 餐點明細（依類別歸類，飲料排最後）
+    // 餐點明細（放大至 40px～44px，依類別歸類，飲料排最後）
     grouped.forEach((group, gIdx) => {
       if (gIdx > 0) {
         drawThinLine(y);
-        y += 16;
+        y += 20;
       }
 
       group.items.forEach(item => {
         const lineText = `[${group.shortCategory}] ${item.name}`;
 
         ctx.textAlign = 'left';
-        ctx.font = "bold 30px 'Microsoft JhengHei', sans-serif";
-        ctx.fillText(lineText, 16, y);
+        ctx.font = "bold 40px 'Microsoft JhengHei', sans-serif";
+        ctx.fillText(lineText, 12, y);
 
         ctx.textAlign = 'right';
-        ctx.font = "bold 34px 'Microsoft JhengHei', sans-serif";
-        ctx.fillText(`x${item.qty}`, width - 16, y - 2);
-        y += 40;
+        ctx.font = "bold 44px 'Microsoft JhengHei', sans-serif";
+        ctx.fillText(`x${item.qty}`, width - 12, y - 2);
+        y += 52;
 
         if (item.addonsText) {
           ctx.textAlign = 'left';
-          ctx.font = "24px 'Microsoft JhengHei', sans-serif";
-          ctx.fillText(`   └ ${item.addonsText}`, 16, y);
-          y += 32;
+          ctx.font = "bold 32px 'Microsoft JhengHei', sans-serif";
+          ctx.fillText(`  └ ${item.addonsText}`, 12, y);
+          y += 42;
         } else {
-          y += 6;
+          y += 10;
         }
       });
     });
 
-    // 優惠券／贈品提醒
+    // 優惠券／贈品提醒（放大至 32px）
     if (couponNote) {
-      y += 6;
+      y += 8;
       drawDashed(y);
-      y += 16;
+      y += 20;
       ctx.textAlign = 'left';
-      ctx.font = "bold 25px 'Microsoft JhengHei', sans-serif";
-      ctx.fillText(`🎁 ${couponNote}`, 16, y);
-      y += 42;
+      ctx.font = "bold 32px 'Microsoft JhengHei', sans-serif";
+      ctx.fillText(`🎁 ${couponNote}`, 12, y);
+      y += 50;
     }
 
-    // 底部金額
+    // 底部金額（放大至 38px）
     drawDashed(y);
-    y += 18;
+    y += 22;
     ctx.textAlign = 'left';
-    ctx.font = "bold 30px 'Microsoft JhengHei', sans-serif";
-    ctx.fillText(`顧客：${order.customerName || '顧客'}`, 16, y);
+    ctx.font = "bold 38px 'Microsoft JhengHei', sans-serif";
+    ctx.fillText(`顧客：${order.customerName || '顧客'}`, 12, y);
 
     ctx.textAlign = 'right';
-    ctx.fillText(`總計 $${order.totalAmount || 0}`, width - 16, y);
-    y += 56;
+    ctx.fillText(`總計 $${order.totalAmount || 0}`, width - 12, y);
+    y += 72;
 
+    // 底部留白（確保切刀切在文字下方）
     ctx.textAlign = 'center';
-    ctx.font = "18px 'Microsoft JhengHei', sans-serif";
+    ctx.font = "22px 'Microsoft JhengHei', sans-serif";
     ctx.fillText('--- 廚房出單聯 ---', width / 2, y);
 
     return canvas.toDataURL('image/png');
