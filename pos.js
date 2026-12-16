@@ -2,10 +2,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebas
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, getDocs, collection, addDoc, setDoc, updateDoc, deleteDoc,
-  onSnapshot, query, where, increment, serverTimestamp, runTransaction
+  onSnapshot, query, where, increment, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js";
 
-// TODO: 請替換為您的 Firebase 專案設定
+// 專案設定區
 const firebaseConfig = {
   apiKey: "AIzaSyDjz0VUwlzRaxchvxVz-uWmOcCbEWUlKho",
   authDomain: "wallet-2026pos.firebaseapp.com",
@@ -19,76 +19,91 @@ const provider = new GoogleAuthProvider();
 
 let currentStoreId = null;
 let unsubKitchen = null;
+let currentOrders = {};
+let futureOrders = [];
 
-window.currentOrders = {};
-window.futureOrders = [];
+// 自動出單狀態追蹤（防止重整網頁或斷線重連時重複印出舊單）
+let isInitialSnapshot = true;
+const printedOrderIds = new Set(JSON.parse(localStorage.getItem('pos_auto_printed_ids') || '[]'));
+const printQueue = [];
+let isPrintingQueue = false;
+
+function markOrderAsPrinted(orderId) {
+  printedOrderIds.add(orderId);
+  // 僅保留最近 300 筆紀錄避免 localStorage 膨脹
+  const arr = Array.from(printedOrderIds).slice(-300);
+  localStorage.setItem('pos_auto_printed_ids', JSON.stringify(arr));
+}
 
 // ==========================================
-// 輔助工具函式（分類後兩字、同類歸類＋好夥伴飲料置底）
+// 輔助函數：分類排序（飲料排最後）與單號格式化
 // ==========================================
-function getOrderAmount(order) {
-  if (typeof order.finalTotal === 'number') return order.finalTotal;
-  if (typeof order.totalAmount === 'number') return order.totalAmount;
-  return 0;
+function isDrinkCategory(catName = '') {
+  return /飲料|飲品|奶茶|紅茶|咖啡|豆漿|鮮奶|茶飲/.test(catName);
+}
+
+function getShortCategory(catName = '未分類') {
+  const clean = String(catName).trim() || '未分類';
+  return clean.length > 2 ? clean.slice(-2) : clean;
+}
+
+function groupAndSortItems(items = []) {
+  const map = new Map();
+  items.forEach(item => {
+    const rawCat = item.category || '未分類';
+    if (!map.has(rawCat)) {
+      map.set(rawCat, {
+        category: rawCat,
+        shortCategory: getShortCategory(rawCat),
+        isDrink: isDrinkCategory(rawCat),
+        items: []
+      });
+    }
+    map.get(rawCat).items.push(item);
+  });
+
+  const groups = Array.from(map.values());
+  groups.sort((a, b) => {
+    if (a.isDrink === b.isDrink) return 0;
+    return a.isDrink ? 1 : -1;
+  });
+  return groups;
 }
 
 function getDisplayCode(order) {
   if (order.pickupCode) return order.pickupCode;
   const phone = order.phone || '';
-  return phone.length >= 3 ? phone.slice(-3) : '無';
+  return phone.length >= 3 ? phone.slice(-3) : (phone || '無');
 }
 
 function getCouponText(order) {
-  if (order.couponUsed) {
-    const c = order.couponUsed;
-    return c.type === 'gift'
-      ? `贈品券：${c.title}（隨單附贈：${c.value}）`
-      : `折抵券：${c.title}（-$${c.discountAmount || c.value}）`;
-  }
-  if (order.couponSummary) return order.couponSummary;
-  return '';
+  if (!order.couponUsed) return '';
+  const c = order.couponUsed;
+  return c.type === 'item'
+    ? `附贈：${c.value}（${c.title}）`
+    : `折抵 -$${c.discountAmount || c.value}（${c.title}）`;
 }
 
-function getSourceBadgeHtml(source) {
-  if (source === 'onsite_dinein') return '<span class="src-badge badge-dinein">🍽️ 內用</span>';
-  if (source === 'onsite_takeout') return '<span class="src-badge badge-takeout">🥡 現場外帶</span>';
-  if (source === 'offline') return '<span class="src-badge badge-offline">📞 現場/電話</span>';
-  return '<span class="src-badge badge-online">🌐 網路預訂</span>';
-}
-
-// 擷取分類名稱後兩個字（例：厚道蛋餅 -> 蛋餅、有餡S吐司 -> 吐司、好夥伴飲料 -> 飲料）
-function getShortCategory(category) {
-  const cat = (category || '未分類').trim();
-  return cat.length > 2 ? cat.slice(-2) : cat;
-}
-
-// 同類別歸類在一起，並將「好夥伴飲料」強制排至最後順序
-function groupAndSortItems(items = []) {
-  const groupsMap = new Map();
-
-  items.forEach(item => {
-    const cat = (item.category || '未分類').trim();
-    if (!groupsMap.has(cat)) groupsMap.set(cat, []);
-    groupsMap.get(cat).push(item);
-  });
-
-  const sortedCategories = Array.from(groupsMap.keys()).sort((a, b) => {
-    const aIsDrink = a === '好夥伴飲料' || a.includes('好夥伴飲料');
-    const bIsDrink = b === '好夥伴飲料' || b.includes('好夥伴飲料');
-    if (aIsDrink && !bIsDrink) return 1;
-    if (!aIsDrink && bIsDrink) return -1;
-    return 0;
-  });
-
-  return sortedCategories.map(cat => ({
-    category: cat,
-    shortCategory: getShortCategory(cat),
-    items: groupsMap.get(cat)
-  }));
+// 提示音效（新訂單自動出單時同步發出提示音）
+function playNewOrderBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.15);
+    gain.gain.setValueAtTime(0.3, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.5);
+  } catch (_) {}
 }
 
 // ==========================================
-// 🖨️ 出單機模組（模擬圖片預覽 / XP-N160II RawBT / 瀏覽器列印 / 關閉）
+// 🖨️ 出單機模組（支援自動排隊佇列、模擬預覽、XP-N160II RawBT、瀏覽器列印）
 // ==========================================
 const PrinterService = {
   getMode() {
@@ -98,14 +113,36 @@ const PrinterService = {
     localStorage.setItem('pos_printer_mode', mode);
   },
 
-  // 繪製 80mm (576px) 廚單圖片並回傳 PNG DataURL
+  // 加入列印佇列（避免同時進來多筆新訂單時 Intent 互相覆蓋漏印）
+  enqueueTicket(order) {
+    if (this.getMode() === 'off') return;
+    printQueue.push(order);
+    this.processQueue();
+  },
+
+  async processQueue() {
+    if (isPrintingQueue || printQueue.length === 0) return;
+    isPrintingQueue = true;
+
+    while (printQueue.length > 0) {
+      const nextOrder = printQueue.shift();
+      await this.printTicket(nextOrder);
+      // 每張之間緩衝 1.5 秒，確保 RawBT 藍牙緩衝區接收完整
+      if (printQueue.length > 0) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
+
+    isPrintingQueue = false;
+  },
+
+  // 繪製 80mm (576px) 高對比黑白廚單圖片
   buildReceiptImage(order) {
     const width = 576;
     const grouped = groupAndSortItems(order.items || []);
     const couponNote = getCouponText(order);
 
-    // 動態計算圖片高度
-    let totalHeight = 280;
+    let totalHeight = 270;
     grouped.forEach((g, gIdx) => {
       if (gIdx > 0) totalHeight += 24;
       g.items.forEach(item => {
@@ -113,7 +150,7 @@ const PrinterService = {
         if (item.addonsText) totalHeight += 32;
       });
     });
-    if (couponNote) totalHeight += 70;
+    if (couponNote) totalHeight += 68;
     totalHeight += 120;
 
     const canvas = document.createElement('canvas');
@@ -121,7 +158,6 @@ const PrinterService = {
     canvas.height = totalHeight;
     const ctx = canvas.getContext('2d');
 
-    // 純白底（熱感紙避免透明變全黑）
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, totalHeight);
     ctx.fillStyle = '#000000';
@@ -157,21 +193,21 @@ const PrinterService = {
         ? `【現場外帶】後三碼 *${code}`
         : `【網路預訂】*${code}`;
 
-    // 門市抬頭
+    // 門市標題
     ctx.textAlign = 'center';
     ctx.font = "bold 26px 'Microsoft JhengHei', sans-serif";
     ctx.fillText(`門市：${order.storeId || currentStoreId || ''}`, width / 2, y);
     y += 38;
 
-    // 黑底白字單號
+    // 黑底白字超大單號
     ctx.fillStyle = '#000000';
     ctx.fillRect(16, y, width - 32, 62);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = "bold 38px 'Microsoft JhengHei', sans-serif";
-    ctx.fillText(typeLabel, width / 2, y + 12);
+    ctx.font = "bold 36px 'Microsoft JhengHei', sans-serif";
+    ctx.fillText(typeLabel, width / 2, y + 13);
     y += 74;
 
-    // 時間
+    // 取餐時間與出單時間
     ctx.fillStyle = '#000000';
     ctx.font = "22px 'Microsoft JhengHei', sans-serif";
     const nowTime = new Date().toLocaleTimeString('zh-TW', { hour12: false });
@@ -181,7 +217,7 @@ const PrinterService = {
     drawDashed(y);
     y += 18;
 
-    // 餐點明細（格式：[分類後兩字] 品名 x數量；同類歸類，好夥伴飲料排最後）
+    // 餐點明細（依類別歸類，飲料排最後）
     grouped.forEach((group, gIdx) => {
       if (gIdx > 0) {
         drawThinLine(y);
@@ -222,18 +258,17 @@ const PrinterService = {
       y += 42;
     }
 
-    // 底部金額與付款狀態
+    // 底部金額
     drawDashed(y);
     y += 18;
     ctx.textAlign = 'left';
-    ctx.font = "bold 32px 'Microsoft JhengHei', sans-serif";
-    ctx.fillText(order.isPaid ? '✅ 已付款' : '💵 待收款', 16, y);
+    ctx.font = "bold 30px 'Microsoft JhengHei', sans-serif";
+    ctx.fillText(`顧客：${order.customerName || '顧客'}`, 16, y);
 
     ctx.textAlign = 'right';
-    ctx.fillText(`總計 $${getOrderAmount(order)}`, width - 16, y);
-    y += 58;
+    ctx.fillText(`總計 $${order.totalAmount || 0}`, width - 16, y);
+    y += 56;
 
-    // 切紙留白
     ctx.textAlign = 'center';
     ctx.font = "18px 'Microsoft JhengHei', sans-serif";
     ctx.fillText('--- 廚房出單聯 ---', width / 2, y);
@@ -277,7 +312,31 @@ const PrinterService = {
   }
 };
 
-// 綁定模擬預覽視窗關閉
+// 初始化出單機選單與測試按鈕
+const printerSelect = document.getElementById('printer-mode-select');
+if (printerSelect) {
+  printerSelect.value = PrinterService.getMode();
+  printerSelect.addEventListener('change', (e) => PrinterService.setMode(e.target.value));
+}
+
+document.getElementById('btn-test-print')?.addEventListener('click', () => {
+  const sampleOrder = {
+    storeId: currentStoreId || '1_鳳山',
+    source: 'online',
+    phone: '0912345678',
+    customerName: '測試顧客',
+    pickupTime: `${new Date().toLocaleDateString('en-CA')} 08:30`,
+    totalAmount: 135,
+    couponUsed: { type: 'item', title: '會員升級禮', value: '中杯紅茶一杯' },
+    items: [
+      { category: '厚道蛋餅', name: '培根蛋餅', addonsText: '加起司', qty: 1 },
+      { category: '有餡S吐司', name: '培根吐司', addonsText: '', qty: 1 },
+      { category: '好夥伴飲料', name: '大冰奶', addonsText: '微糖少冰', qty: 2 }
+    ]
+  };
+  PrinterService.printTicket(sampleOrder);
+});
+
 const closePrintPreview = () => document.getElementById('print-preview-modal')?.classList.add('hidden');
 document.getElementById('btn-close-print-x')?.addEventListener('click', closePrintPreview);
 document.getElementById('btn-close-print-bottom')?.addEventListener('click', closePrintPreview);
@@ -285,26 +344,42 @@ document.getElementById('btn-close-print-bottom')?.addEventListener('click', clo
 // ==========================================
 // 1. 權限認證與門市載入
 // ==========================================
-document.getElementById('btn-google-login').addEventListener('click', () => signInWithPopup(auth, provider));
+document.getElementById('btn-google-login').addEventListener('click', () => {
+  signInWithPopup(auth, provider).catch(err => console.error("登入失敗", err));
+});
+
 document.getElementById('btn-logout').addEventListener('click', () => signOut(auth));
 
-const printerSelect = document.getElementById('printer-mode-select');
-printerSelect.value = PrinterService.getMode();
-printerSelect.addEventListener('change', (e) => PrinterService.setMode(e.target.value));
+document.getElementById('store-select').addEventListener('change', (e) => {
+  currentStoreId = e.target.value;
+  listenToKitchenOrders(currentStoreId);
+});
 
 onAuthStateChanged(auth, async (user) => {
   if (user) {
-    document.getElementById('login-section').classList.add('hidden');
-    document.getElementById('pos-dashboard').classList.remove('hidden');
-
     const adminRef = doc(db, "admins", user.uid);
     const adminSnap = await getDoc(adminRef);
 
     if (adminSnap.exists()) {
-      const allowedStores = adminSnap.data().allowedStores || [];
+      const adminData = adminSnap.data();
+      let allowedStores = adminData.allowedStores || [];
+
+      if (adminData.role === 'super_admin' && allowedStores.length === 0) {
+        const bSnap = await getDocs(collection(db, "branches"));
+        bSnap.forEach(d => allowedStores.push(d.id));
+      }
+
+      if (allowedStores.length === 0) {
+        alert("⚠️ 權限不足：您的帳號尚未綁定任何門市。");
+        signOut(auth);
+        return;
+      }
+
+      document.getElementById('login-section').classList.add('hidden');
+      document.getElementById('pos-dashboard').classList.remove('hidden');
+
       const select = document.getElementById('store-select');
       select.innerHTML = '';
-
       allowedStores.forEach(store => {
         const opt = document.createElement('option');
         opt.value = store;
@@ -312,15 +387,8 @@ onAuthStateChanged(auth, async (user) => {
         select.appendChild(opt);
       });
 
-      if (allowedStores.length > 0) {
-        currentStoreId = allowedStores[0];
-        listenToKitchenOrders(currentStoreId);
-      }
-
-      select.onchange = (e) => {
-        currentStoreId = e.target.value;
-        listenToKitchenOrders(currentStoreId);
-      };
+      currentStoreId = allowedStores[0];
+      listenToKitchenOrders(currentStoreId);
     } else {
       alert("⚠️ 權限不足：您的帳號尚未開通 POS 系統訪問權限。");
       signOut(auth);
@@ -328,158 +396,153 @@ onAuthStateChanged(auth, async (user) => {
   } else {
     document.getElementById('login-section').classList.remove('hidden');
     document.getElementById('pos-dashboard').classList.add('hidden');
-    if (unsubKitchen) { unsubKitchen(); unsubKitchen = null; }
+    if (unsubKitchen) {
+      unsubKitchen();
+      unsubKitchen = null;
+    }
   }
 });
 
 // ==========================================
-// 2. 核心：即時監聽三欄訂單（待結帳 / 製作中 / 待取餐）與未來預訂單
+// 2. 核心：訂單監聽、新單自動出單、當日/未來分流
 // ==========================================
 function listenToKitchenOrders(storeId) {
+  if (!storeId) return;
   if (unsubKitchen) unsubKitchen();
+
+  // 每次重新監聽時，先將初次載入旗標設為 true，避免把既有的 pending 訂單全部重印
+  isInitialSnapshot = true;
 
   const ordersRef = collection(db, "orders");
   const q = query(
     ordersRef,
     where("storeId", "==", storeId),
-    where("status", "in", ["unpaid", "pending", "modified", "ready"])
+    where("status", "in", ["pending", "modified", "ready"])
   );
 
   unsubKitchen = onSnapshot(q, (snapshot) => {
-    const unpaidList = document.getElementById('unpaid-list');
+    const todayStr = new Date().toLocaleDateString('en-CA');
+
+    // 🌟 偵測即時進來的新訂單（非初次載入）並自動出單
+    if (isInitialSnapshot) {
+      // 初次載入時，將畫面上已存在的單號加入已印清單，防止之後誤印
+      snapshot.forEach(docSnap => markOrderAsPrinted(docSnap.id));
+      isInitialSnapshot = false;
+    } else {
+      let hasNewIncomingOrder = false;
+      snapshot.docChanges().forEach((change) => {
+        if (change.type === 'added') {
+          const order = { id: change.doc.id, ...change.doc.data() };
+          const orderDate = (order.pickupTime || '').split(' ')[0] || todayStr;
+
+          // 條件：狀態為 pending、屬於今日訂單、非純手動空項目叫號單、且尚未自動印過
+          const isTodayOrder = orderDate <= todayStr;
+          const hasItems = Array.isArray(order.items) && order.items.length > 0;
+          if (order.status === 'pending' && isTodayOrder && hasItems && !printedOrderIds.has(order.id)) {
+            markOrderAsPrinted(order.id);
+            PrinterService.enqueueTicket(order);
+            hasNewIncomingOrder = true;
+          }
+        }
+      });
+
+      if (hasNewIncomingOrder) {
+        playNewOrderBeep();
+      }
+    }
+
     const pendingList = document.getElementById('pending-list');
     const readyList = document.getElementById('ready-list');
-    unpaidList.innerHTML = '';
     pendingList.innerHTML = '';
     readyList.innerHTML = '';
 
-    window.currentOrders = {};
-    window.futureOrders = [];
-
-    const todayStr = new Date().toLocaleDateString('en-CA');
-    const nowMs = Date.now();
+    currentOrders = {};
+    futureOrders = [];
 
     const allOrders = [];
     snapshot.forEach(docSnap => allOrders.push({ id: docSnap.id, ...docSnap.data() }));
     allOrders.sort((a, b) => (a.pickupTime || '').localeCompare(b.pickupTime || ''));
 
-    let countUnpaid = 0, countPending = 0, countReady = 0;
+    let pendingCount = 0;
+    let readyCount = 0;
 
     allOrders.forEach(order => {
-      const orderDate = (order.pickupTime || todayStr).split(' ')[0];
+      const pickupTimeStr = order.pickupTime || '';
+      const orderDate = pickupTimeStr.split(' ')[0] || todayStr;
 
-      // 未來預訂單（排除未付款廢單）
-      if (orderDate > todayStr && order.status !== 'unpaid') {
-        window.futureOrders.push(order);
+      if (orderDate > todayStr) {
+        futureOrders.push(order);
         return;
       }
 
-      window.currentOrders[order.id] = order;
-      const code = getDisplayCode(order);
-      const payAmt = getOrderAmount(order);
-      const couponNote = getCouponText(order);
-      const srcBadge = getSourceBadgeHtml(order.source);
-      const displayTime = (order.pickupTime || '').length >= 10
-        ? order.pickupTime.substring(5)
-        : (order.pickupTime || '');
+      currentOrders[order.id] = order;
 
-      // === 欄 1：現場待結帳 (unpaid) ===
-      if (order.status === 'unpaid') {
-        // 自動過濾超過 2 小時未結帳的舊廢單
-        const createdMs = order.createdAt?.toMillis?.() || nowMs;
-        if (nowMs - createdMs > 2 * 60 * 60 * 1000) return;
+      const phone = order.phone || "";
+      const phoneSuffix = phone.length >= 3 ? phone.slice(-3) : (phone || "無");
+      const displayTime = pickupTimeStr.length >= 5 ? pickupTimeStr.substring(5) : pickupTimeStr;
+      const c = order.couponUsed || null;
 
-        countUnpaid++;
-        const grouped = groupAndSortItems(order.items || []);
-        const itemsPreview = grouped.map((group, gIdx) => {
-          const sep = gIdx > 0 ? '<div style="border-top:1px dashed #eee; margin:4px 0;"></div>' : '';
-          return sep + group.items.map(i =>
-            `<div style="font-size:0.95em; color:#333; margin:3px 0;">
-              <span style="background:#e8daef; color:#732d91; padding:1px 5px; border-radius:4px; font-size:0.82em; font-weight:bold; margin-right:4px;">[${group.shortCategory}]</span>
-              ${i.name}${i.addonsText ? ` (+${i.addonsText})` : ''} <strong>x${i.qty}</strong>
-            </div>`
-          ).join('');
-        }).join('');
-
-        unpaidList.innerHTML += `
-          <div class="unpaid-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <div>${srcBadge} <strong style="font-size:1.15em; margin-left:4px;">後三碼 *${code}</strong></div>
-              <span style="font-size:0.85em; color:#666;">${order.customerName || '會員'}</span>
-            </div>
-            <div style="background:white; border:1px solid #f1f1f1; border-radius:6px; padding:8px; margin-bottom:8px;">
-              ${itemsPreview}
-            </div>
-            ${couponNote ? `<div style="background:#fff3cd; color:#856404; padding:5px 8px; border-radius:4px; font-size:0.85em; font-weight:bold; margin-bottom:8px;">🎟️ ${couponNote}</div>` : ''}
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span style="font-size:0.9em; color:#666;">應收金額</span>
-              <strong style="font-size:1.35em; color:#dc3545;">$${payAmt}</strong>
-            </div>
-            <div style="display:flex; gap:6px;">
-              <button onclick="confirmOnsitePayment('${order.id}')" style="flex:2; background:#28a745; color:white; border:none; padding:9px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:0.98em;">
-                ${order.source === 'onsite_dinein' ? '💰 收款並給號碼牌' : '💰 已收款送廚'}
-              </button>
-              <button onclick="cancelUnpaidOrder('${order.id}')" style="flex:0.7; background:#6c757d; color:white; border:none; padding:9px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:0.9em;">作廢</button>
-            </div>
-          </div>
-        `;
-      }
-      // === 欄 2：今日製作中 (pending / modified) ===
-      else if (order.status === 'pending' || order.status === 'modified') {
-        countPending++;
+      if (order.status === 'pending' || order.status === 'modified') {
+        pendingCount++;
         const isModified = order.status === 'modified';
-        const srcClass = order.source === 'onsite_dinein' ? 'dinein' : (order.source === 'onsite_takeout' ? 'takeout' : '');
+        const cardClass = isModified ? 'compact-card pending-card modified' : 'compact-card pending-card';
         const totalItems = (order.items || []).reduce((sum, i) => sum + (i.qty || 1), 0);
-        const codeLabel = order.source === 'onsite_dinein' ? `牌 #${code}` : `*${code}`;
+
+        let couponBadge = '';
+        if (c) {
+          couponBadge = c.type === 'item'
+            ? `<div class="gift-pill">🎁 贈：${c.value}</div>`
+            : `<div class="discount-pill">🎟️ 已折 $${c.discountAmount || c.value}</div>`;
+        }
 
         pendingList.innerHTML += `
-          <div class="compact-card pending-card ${srcClass} ${isModified ? 'modified' : ''}" onclick="openOrderModal('${order.id}')">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              ${srcBadge}
-              ${order.isPaid ? '<span class="src-badge badge-paid">已付</span>' : ''}
-            </div>
-            <div style="font-size: 1.25em; font-weight: bold; color: #d9534f;">${displayTime}</div>
-            <div style="font-size: 1.3em; font-weight: 900; color: #222; margin: 4px 0;">${codeLabel}</div>
-            <div style="font-size: 0.95em; color: #555; font-weight: bold;">共 ${totalItems} 項</div>
-            ${couponNote ? '<div style="color:#d35400; font-size:0.8em; font-weight:bold; margin-top:4px;">🎁 含優惠/贈品</div>' : ''}
-            ${isModified ? '<div style="color:#dc3545; font-size:0.85em; font-weight:bold; margin-top:4px;">⚠️ 客人剛修改</div>' : ''}
+          <div class="${cardClass}" data-order-id="${order.id}">
+            <div style="font-size: 1.35em; font-weight: bold; color: #d9534f; margin-bottom: 4px;">${displayTime}</div>
+            <div style="font-size: 1.1em; font-weight: bold; color: #333;">*${phoneSuffix}</div>
+            <div style="font-size: 0.95em; color: #555; margin-top: 6px; font-weight: bold;">共 ${totalItems} 項</div>
+            ${couponBadge}
+            ${isModified ? '<div style="color:#dc3545; font-size: 0.85em; font-weight:bold; margin-top:4px;">⚠️ 客人修改</div>' : ''}
           </div>
         `;
-      }
-      // === 欄 3：今日待取餐 (ready) ===
-      else if (order.status === 'ready') {
-        countReady++;
-        const srcClass = order.source === 'onsite_dinein' ? 'dinein'
-          : (order.source === 'onsite_takeout' ? 'takeout' : (order.source === 'offline' ? 'offline' : ''));
-        const codeTitle = order.source === 'onsite_dinein' ? '內用號碼牌' : '取餐後三碼/單號';
-        const payTag = order.isPaid
-          ? `<div style="color:#28a745; font-weight:bold; font-size:1em; margin-bottom:10px;">✅ 已付款（直接交餐）</div>`
-          : `<div style="color:#d9534f; font-weight:bold; font-size:1.25em; margin-bottom:10px;">💵 待收 $${payAmt}</div>`;
+      } else if (order.status === 'ready') {
+        readyCount++;
+        const isOffline = order.source === 'offline';
+        const displayCode = isOffline ? (order.pickupCode || phoneSuffix) : phoneSuffix;
+        const cardClass = isOffline ? 'compact-card ready-card offline-card' : 'compact-card ready-card';
+        const badgeHtml = isOffline
+          ? '<div style="background:#fd7e14; color:white; font-size:0.75em; padding:2px 7px; border-radius:4px; display:inline-block; margin-bottom:4px; font-weight:bold;">📞 現場/電話</div>'
+          : '<div style="background:#8e44ad; color:white; font-size:0.75em; padding:2px 7px; border-radius:4px; display:inline-block; margin-bottom:4px; font-weight:bold;">🌐 網路預訂</div>';
+
+        const readyGiftReminder = (c && c.type === 'item')
+          ? `<div class="gift-pill" style="margin-bottom: 6px;">🎁 附贈：${c.value}</div>`
+          : '';
 
         readyList.innerHTML += `
-          <div class="compact-card ready-card ${srcClass}">
-            <div style="margin-bottom:4px;">${srcBadge}</div>
-            <div style="font-size: 0.85em; color: #777;">${codeTitle}</div>
-            <div style="font-size: 2.3em; font-weight: 900; color: #155724; margin: 4px 0;">${code}</div>
-            ${payTag}
-            <button onclick="markOrderFinished('${order.id}', '${order.uid || ''}', ${payAmt})" style="background: #17a2b8; color: white; border: none; padding: 9px; border-radius: 6px; font-weight: bold; font-size: 1em; cursor: pointer;">
-              ${order.isPaid ? '🏁 已交餐消號' : '💰 結帳取餐'}
-            </button>
+          <div class="${cardClass}">
+            <div>${badgeHtml}</div>
+            <div style="font-size: 2.3em; font-weight: bold; color: ${isOffline ? '#d9534f' : '#155724'}; margin: 4px 0; letter-spacing: 1px;">${displayCode}</div>
+            ${readyGiftReminder}
+            <div style="font-size: 1.1em; font-weight: bold; color: #555; margin-bottom: 10px;">
+              ${order.totalAmount > 0 ? '$' + order.totalAmount : '已付/免填'}
+            </div>
+            <button class="btn-finish-order" data-order-id="${order.id}" style="background: #17a2b8; color: white; border: none; padding: 9px; border-radius: 6px; font-weight: bold; font-size: 1em; cursor: pointer;">結帳取餐</button>
           </div>
         `;
       }
     });
 
-    if (countUnpaid === 0) unpaidList.innerHTML = '<div style="text-align:center; color:#999; padding:25px 0;">目前無現場待結帳訂單</div>';
-    if (countPending === 0) pendingList.innerHTML = '<div style="grid-column:1/-1; text-align:center; color:#999; padding:25px 0;">今日目前無製作中訂單</div>';
-    if (countReady === 0) readyList.innerHTML = '<div style="grid-column:1/-1; text-align:center; color:#999; padding:25px 0;">今日無待取餐訂單</div>';
+    if (pendingCount === 0) {
+      pendingList.innerHTML = '<div style="grid-column: 1 / -1; text-align:center; color:#999; padding: 24px;">今日目前無新訂單</div>';
+    }
+    if (readyCount === 0) {
+      readyList.innerHTML = '<div style="grid-column: 1 / -1; text-align:center; color:#999; padding: 24px;">今日無待取餐</div>';
+    }
 
-    // 更新未來預訂單按鈕
     const futureBtn = document.getElementById('btn-future-orders');
     const futureBadge = document.getElementById('future-count-badge');
-    if (window.futureOrders.length > 0) {
+    if (futureOrders.length > 0) {
       futureBtn.classList.remove('hidden');
-      futureBadge.innerText = window.futureOrders.length;
+      futureBadge.innerText = futureOrders.length;
     } else {
       futureBtn.classList.add('hidden');
     }
@@ -487,82 +550,69 @@ function listenToKitchenOrders(storeId) {
 }
 
 // ==========================================
-// 3. 現場待結帳放行（內用輸入號碼牌、外帶後三碼、同步累點＋核銷券＋出單）
+// 3. 現場 / 電話手動快速叫號
 // ==========================================
-window.confirmOnsitePayment = async (orderId) => {
-  const order = window.currentOrders[orderId];
-  if (!order) return;
+async function addManualReadyOrder() {
+  if (!currentStoreId) return alert("請先選擇門市");
 
-  const payAmt = getOrderAmount(order);
-  let finalPickupCode = getDisplayCode(order);
+  const codeInput = document.getElementById('manual-code');
+  const amtInput = document.getElementById('manual-amount');
+  const btn = document.getElementById('btn-add-manual-ready');
 
-  if (order.source === 'onsite_dinein') {
-    const inputCode = prompt(`【內用結帳】應收金額：$${payAmt}\n請輸入發給客人的「號碼牌號碼」：`, '');
-    if (!inputCode || !inputCode.trim()) return;
-    finalPickupCode = inputCode.trim();
-  } else {
-    if (!confirm(`【現場外帶結帳】後三碼 *${finalPickupCode}\n確認已收款 $${payAmt} 並送廚房製作？`)) return;
-  }
+  const code = codeInput.value.trim();
+  const amount = parseInt(amtInput.value, 10) || 0;
+  if (!code) return alert("請輸入電話後三碼或現場單號！");
 
+  const todayStr = new Date().toLocaleDateString('en-CA');
+  const nowTime = new Date().toTimeString().slice(0, 5);
+
+  btn.disabled = true;
   try {
-    await runTransaction(db, async (transaction) => {
-      const orderRef = doc(db, "orders", orderId);
-      const orderSnap = await transaction.get(orderRef);
-      if (!orderSnap.exists() || orderSnap.data().status !== 'unpaid') {
-        throw new Error("此單已結帳或已取消，請勿重複操作！");
-      }
-
-      if (order.uid && order.pendingCouponId) {
-        const couponRef = doc(db, "users", order.uid, "coupons", order.pendingCouponId);
-        const couponSnap = await transaction.get(couponRef);
-        if (couponSnap.exists() && !couponSnap.data().isUsed) {
-          transaction.update(couponRef, {
-            isUsed: true,
-            usedAt: serverTimestamp(),
-            usedBy: `pos_counter_${currentStoreId}`
-          });
-        }
-      }
-
-      transaction.update(orderRef, {
-        status: "pending",
-        isPaid: true,
-        pickupCode: finalPickupCode,
-        paidAt: serverTimestamp()
-      });
-
-      if (order.uid && payAmt > 0) {
-        const userRef = doc(db, "users", order.uid);
-        transaction.update(userRef, { totalSpent: increment(payAmt) });
-      }
+    const docRef = await addDoc(collection(db, "orders"), {
+      storeId: currentStoreId,
+      uid: null,
+      source: "offline",
+      pickupCode: code,
+      customerName: "現場/電話客",
+      phone: code,
+      pickupTime: `${todayStr} ${nowTime}`,
+      items: [],
+      totalAmount: amount,
+      status: "ready",
+      createdAt: serverTimestamp()
     });
 
-    // 觸發模擬出單機圖片預覽或實體出單機
-    await PrinterService.printTicket({ ...order, isPaid: true, pickupCode: finalPickupCode });
+    await setDoc(doc(db, "branches", currentStoreId, "ready_board", docRef.id), {
+      code: code,
+      source: "offline",
+      updatedAt: serverTimestamp()
+    });
+
+    codeInput.value = '';
+    amtInput.value = '';
+    codeInput.focus();
   } catch (err) {
-    alert("結帳放行失敗：" + err.message);
+    console.error("新增現場叫號失敗", err);
+    alert("新增失敗，請確認網路與 Firestore 權限規則。");
+  } finally {
+    btn.disabled = false;
   }
-};
+}
 
-window.cancelUnpaidOrder = async (orderId) => {
-  if (!confirm("確定作廢這筆未結帳的現場單？")) return;
-  await updateDoc(doc(db, "orders", orderId), { status: "cancelled" });
-};
+document.getElementById('btn-add-manual-ready').addEventListener('click', addManualReadyOrder);
+document.getElementById('manual-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') addManualReadyOrder(); });
+document.getElementById('manual-amount').addEventListener('keydown', (e) => { if (e.key === 'Enter') addManualReadyOrder(); });
 
 // ==========================================
-// 4. 訂單明細彈窗（依分類歸類、飲料置底、點擊劃單、補印廚單、通知完成）
+// 4. 當日訂單明細彈窗（類別分組、飲料排最後、手動補印廚單）
 // ==========================================
-window.openOrderModal = (orderId) => {
-  const order = window.currentOrders[orderId];
+function openOrderModal(orderId) {
+  const order = currentOrders[orderId];
   if (!order) return;
 
-  const code = getDisplayCode(order);
-  const payAmt = getOrderAmount(order);
-  const couponNote = getCouponText(order);
-  const displayTime = (order.pickupTime || '').length >= 10
-    ? order.pickupTime.substring(5)
-    : (order.pickupTime || '');
-  const codeDisplay = order.source === 'onsite_dinein' ? `內用號碼牌 #${code}` : `後三碼 *${code}`;
+  const phone = order.phone || "";
+  const phoneSuffix = phone.length >= 3 ? phone.slice(-3) : (phone || "無");
+  const displayTime = (order.pickupTime || '').length >= 5 ? order.pickupTime.substring(5) : (order.pickupTime || '-');
 
   const groupedItems = groupAndSortItems(order.items || []);
   const itemsHtml = groupedItems.map((group, gIdx) => {
@@ -579,191 +629,207 @@ window.openOrderModal = (orderId) => {
     return divider + rows;
   }).join('');
 
+  let couponAlertHtml = '';
+  if (order.couponUsed) {
+    const c = order.couponUsed;
+    if (c.type === 'item') {
+      couponAlertHtml = `
+        <div class="coupon-alert-box">
+          🎁 隨單附贈：${c.value}
+          <div style="font-size: 0.78em; font-weight: normal; color: #555; margin-top: 4px;">（使用優惠券：${c.title}，系統已自動核銷）</div>
+        </div>`;
+    } else {
+      couponAlertHtml = `
+        <div class="coupon-alert-box" style="background: #e8f5e9; border-color: #28a745; color: #1b5e20;">
+          🎟️ 優惠券折抵：-$${c.discountAmount || c.value}
+          <div style="font-size: 0.78em; font-weight: normal; color: #555; margin-top: 4px;">（原價 $${order.subtotalAmount || order.totalAmount}｜${c.title}，系統已自動核銷）</div>
+        </div>`;
+    }
+  }
+
   document.getElementById('order-modal-details').innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:2px solid #dee2e6; padding-bottom:10px; margin-bottom:14px;">
-      <div>
-        ${getSourceBadgeHtml(order.source)}
-        <strong style="font-size:1.5em; color:#d9534f; margin-left:6px;">${codeDisplay}</strong>
-      </div>
-      <div style="text-align:right; font-size:0.95em; color:#555;">
-        <div>取餐：<strong>${displayTime}</strong></div>
-        <div>客人：${order.customerName || '顧客'}</div>
-      </div>
+    <div style="display:flex; justify-content:space-between; align-items: flex-end; border-bottom: 2px solid #ccc; padding-bottom: 10px; margin-bottom: 18px; flex-wrap: wrap; gap: 8px;">
+      <strong style="font-size: 1.7em; color: #d9534f;">取餐：${displayTime}</strong>
+      <span style="font-size: 1.15em; font-weight:bold; color:#555;">客人：${order.customerName || '顧客'} (*${phoneSuffix})</span>
     </div>
-
-    ${order.status === 'modified' ? '<div style="background:#f8d7da; color:#721c24; padding:8px 12px; border-radius:6px; font-weight:bold; margin-bottom:12px;">⚠️ 此單已被客人修改，請重新核對品項！</div>' : ''}
-    ${couponNote ? `<div style="background:#fff3cd; border:2px solid #ffc107; color:#856404; padding:10px 12px; border-radius:8px; font-weight:bold; font-size:1.08em; margin-bottom:14px;">🎁 ${couponNote}</div>` : ''}
-
-    <div style="background:#f8f9fa; padding:14px; border-radius:8px; margin-bottom:14px; border:1px solid #e9ecef;">
-      <div style="font-size:0.85em; color:#888; margin-bottom:10px; border-bottom:1px dashed #ddd; padding-bottom:6px;">💡 點擊餐點品項可劃線標記已完成（已依類別歸類・飲料置底）</div>
-      ${itemsHtml}
+    ${order.status === 'modified' ? '<div style="color:red; font-size:1.15em; font-weight:bold; margin-bottom:14px;">⚠️ 此單已被客人修改，請重新確認品項！</div>' : ''}
+    ${couponAlertHtml}
+    <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 18px; border: 1px solid #eee;">
+      ${itemsHtml || '<div style="color:#999;">無餐點明細</div>'}
     </div>
-
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; font-size:1.15em; font-weight:bold;">
-      <span>${order.isPaid ? '<span style="color:#28a745;">✅ 已於櫃檯結帳</span>' : '<span style="color:#d9534f;">💵 取餐時收款</span>'}</span>
-      <span style="color:#d9534f; font-size:1.25em;">總計：$${payAmt}</span>
+    <div style="text-align: right; font-size: 1.5em; font-weight: bold; color: #d9534f; margin-bottom: 16px;">
+      應收總計：$${order.totalAmount || 0}
     </div>
-
-    <div style="display:flex; gap:8px;">
-      <button onclick="reprintOrder('${order.id}')" style="flex:0.9; background:#34495e; color:white; border:none; padding:14px; font-size:1em; border-radius:6px; cursor:pointer; font-weight:bold;">🖨️ 出單/預覽</button>
-      <button onclick="markOrderReadyAndClose('${order.id}')" style="flex:2; background:#28a745; color:white; border:none; padding:14px; font-size:1.2em; border-radius:6px; cursor:pointer; font-weight:bold;">✅ 廚房已做好（推上電視看板）</button>
+    <div style="display: flex; gap: 10px;">
+      <button id="btn-modal-print-ticket" data-order-id="${order.id}" style="flex: 1; background: #007bff; color: white; border: none; padding: 14px; font-size: 1.1em; border-radius: 6px; cursor: pointer; font-weight: bold;">🖨️ 補印廚單</button>
+      <button id="btn-modal-mark-ready" data-order-id="${order.id}" style="flex: 2; background: #28a745; color: white; border: none; padding: 14px; font-size: 1.15em; border-radius: 6px; cursor: pointer; font-weight: bold;">✅ 廚房已做好（通知客人）</button>
     </div>
   `;
-  document.getElementById('order-modal').classList.remove('hidden');
-};
 
-window.reprintOrder = (orderId) => {
-  const order = window.currentOrders[orderId];
-  if (!order) return;
-  if (PrinterService.getMode() === 'off') {
-    alert("目前頂部出單機模式為「關閉」，請先切換為「模擬出單機」或實體出單模式。");
-    return;
-  }
-  PrinterService.printTicket(order);
-};
+  document.getElementById('order-modal').classList.remove('hidden');
+}
 
 function closeOrderModal() {
   document.getElementById('order-modal').classList.add('hidden');
 }
-document.getElementById('btn-close-order-modal').addEventListener('click', closeOrderModal);
 
-// 廚房按「已完成」→ 同步寫入公開叫號板 ready_board（供智慧電視 board.html 顯示）
-window.markOrderReadyAndClose = async (orderId) => {
-  const order = window.currentOrders[orderId];
+async function markOrderReadyAndClose(orderId) {
+  const order = currentOrders[orderId];
   if (!order) return;
-  const code = getDisplayCode(order);
 
-  await updateDoc(doc(db, "orders", orderId), { status: "ready" });
-  await setDoc(doc(db, "branches", currentStoreId, "ready_board", orderId), {
-    code: code,
-    source: order.source || "online",
-    updatedAt: serverTimestamp()
-  });
-  closeOrderModal();
-};
+  const phone = order.phone || "";
+  const code = phone.length >= 3 ? phone.slice(-3) : (phone || "無");
 
-// 結案消號（防重複加點：isPaid === true 的現場單不再重複累加 totalSpent）
-window.markOrderFinished = async (orderId, uid, amount) => {
-  const order = window.currentOrders[orderId];
-  const alreadyPaid = order?.isPaid === true;
-  const isOnlineMember = uid && uid !== 'null' && uid !== 'undefined' && uid !== '';
-
-  const msg = alreadyPaid
-    ? `此單已於點餐時完成付款與累點。\n確認已交餐並從電視看板消號？`
-    : (isOnlineMember ? `確認收款 $${amount} 並為會員累加消費進度？` : `確認現場/電話單已取餐結案？`);
-  if (!confirm(msg)) return;
-
-  await updateDoc(doc(db, "orders", orderId), { status: "finished" });
-  await deleteDoc(doc(db, "branches", currentStoreId, "ready_board", orderId));
-
-  if (!alreadyPaid && isOnlineMember && amount > 0) {
-    await updateDoc(doc(db, "users", uid), { totalSpent: increment(amount) });
+  try {
+    await updateDoc(doc(db, "orders", orderId), { status: "ready" });
+    await setDoc(doc(db, "branches", currentStoreId, "ready_board", orderId), {
+      code: code,
+      source: "online",
+      updatedAt: serverTimestamp()
+    });
+    closeOrderModal();
+  } catch (err) {
+    console.error("更新完成狀態失敗", err);
+    alert("操作失敗，請確認網路與 Firestore 權限規則。");
   }
-};
+}
 
-// ==========================================
-// 5. 現場 / 電話手動快速叫號
-// ==========================================
-document.getElementById('btn-add-manual-ready').addEventListener('click', async () => {
-  if (!currentStoreId) return alert("請先選擇門市");
-  const codeInput = document.getElementById('manual-code');
-  const amtInput = document.getElementById('manual-amount');
+async function markOrderFinished(orderId) {
+  const order = currentOrders[orderId];
+  if (!order) return;
 
-  const code = codeInput.value.trim();
-  const amount = parseInt(amtInput.value, 10) || 0;
-  if (!code) return alert("請輸入電話後三碼或現場單號！");
+  const isOnlineMember = Boolean(order.uid && order.source !== 'offline');
+  const amount = order.totalAmount || 0;
+  const giftTip = order.couponUsed?.type === 'item' ? `\n🎁 提醒：本單附贈「${order.couponUsed.value}」` : '';
+  const confirmMsg = isOnlineMember
+    ? `確認結帳取餐，並為會員累加 $${amount} 消費進度？${giftTip}`
+    : `確認現場/電話單（${order.pickupCode || order.phone || ''}）已結帳取餐？`;
 
-  const todayStr = new Date().toLocaleDateString('en-CA');
-  const nowTime = new Date().toTimeString().slice(0, 5);
+  if (!confirm(confirmMsg)) return;
 
-  const docRef = await addDoc(collection(db, "orders"), {
-    storeId: currentStoreId,
-    uid: null,
-    source: "offline",
-    isPaid: false,
-    pickupCode: code,
-    customerName: "現場/電話客",
-    phone: code,
-    pickupTime: `${todayStr} ${nowTime}`,
-    items: [],
-    totalAmount: amount,
-    status: "ready",
-    createdAt: serverTimestamp()
-  });
+  try {
+    await updateDoc(doc(db, "orders", orderId), { status: "finished" });
+    await deleteDoc(doc(db, "branches", currentStoreId, "ready_board", orderId));
 
-  await setDoc(doc(db, "branches", currentStoreId, "ready_board", docRef.id), {
-    code: code,
-    source: "offline",
-    updatedAt: serverTimestamp()
-  });
+    if (isOnlineMember && amount > 0) {
+      await updateDoc(doc(db, "users", order.uid), {
+        totalSpent: increment(amount)
+      });
+    }
+  } catch (err) {
+    console.error("結帳結案失敗", err);
+    alert("結案失敗，請確認網路與權限。");
+  }
+}
 
-  codeInput.value = '';
-  amtInput.value = '';
+document.getElementById('pending-list').addEventListener('click', (e) => {
+  const card = e.target.closest('.pending-card');
+  if (card && card.dataset.orderId) openOrderModal(card.dataset.orderId);
 });
 
+document.getElementById('order-modal-details').addEventListener('click', (e) => {
+  const printBtn = e.target.closest('#btn-modal-print-ticket');
+  if (printBtn && printBtn.dataset.orderId) {
+    const order = currentOrders[printBtn.dataset.orderId];
+    if (order) PrinterService.printTicket(order);
+    return;
+  }
+
+  const readyBtn = e.target.closest('#btn-modal-mark-ready');
+  if (readyBtn && readyBtn.dataset.orderId) {
+    readyBtn.disabled = true;
+    markOrderReadyAndClose(readyBtn.dataset.orderId);
+  }
+});
+
+document.getElementById('ready-list').addEventListener('click', (e) => {
+  const finishBtn = e.target.closest('.btn-finish-order');
+  if (finishBtn && finishBtn.dataset.orderId) markOrderFinished(finishBtn.dataset.orderId);
+});
+
+document.getElementById('btn-close-order-modal').addEventListener('click', closeOrderModal);
+
 // ==========================================
-// 6. 未來預訂單彈窗（備貨清單）
+// 5. 未來預訂單彈窗（備貨預期）
 // ==========================================
 function openFutureOrdersModal() {
   const listContainer = document.getElementById('future-orders-list');
   listContainer.innerHTML = '';
 
-  if (window.futureOrders.length === 0) {
+  if (futureOrders.length === 0) {
     listContainer.innerHTML = '<p style="text-align:center; color:#999;">目前無未來預訂單</p>';
-  } else {
-    const groupedByDate = {};
-    window.futureOrders.forEach(order => {
-      const date = (order.pickupTime || '').split(' ')[0];
-      if (!groupedByDate[date]) groupedByDate[date] = [];
-      groupedByDate[date].push(order);
+    document.getElementById('future-orders-modal').classList.remove('hidden');
+    return;
+  }
+
+  const groupedByDate = {};
+  futureOrders.forEach(order => {
+    const date = (order.pickupTime || '').split(' ')[0] || '未指定日期';
+    if (!groupedByDate[date]) groupedByDate[date] = [];
+    groupedByDate[date].push(order);
+  });
+
+  for (const [date, ordersInDate] of Object.entries(groupedByDate)) {
+    let html = `<div style="background: #e9ecef; padding: 8px 12px; font-weight: bold; color: #495057; border-radius: 4px; margin-top: 12px; margin-bottom: 8px;">📅 取餐日：${date}（共 ${ordersInDate.length} 單）</div>`;
+
+    ordersInDate.forEach(order => {
+      const time = (order.pickupTime || '').split(' ')[1] || '-';
+      const phone = order.phone || '';
+      const phoneSuffix = phone.length >= 3 ? `(*${phone.slice(-3)})` : '';
+      const itemsText = (order.items || []).map(i => {
+        const cat = i.category ? `[${i.category}] ` : '';
+        const addons = i.addonsText ? `(+${i.addonsText})` : '';
+        return `${cat}${i.name}${addons} x${i.qty}`;
+      }).join('、');
+
+      const giftLine = order.couponUsed?.type === 'item'
+        ? `<div style="color: #d84315; font-weight: bold; font-size: 0.95em; margin-top: 4px;">🎁 隨單附贈：${order.couponUsed.value}</div>`
+        : '';
+
+      html += `
+        <div class="future-order-item">
+          <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+            <strong style="color: #d9534f;">取餐時間：${time}</strong>
+            <span style="color: #555;">${order.customerName || '顧客'} ${phoneSuffix}</span>
+          </div>
+          <div style="color: #333; line-height: 1.5; font-size: 1.02em;">${itemsText}</div>
+          ${giftLine}
+          <div style="text-align: right; color: #888; font-size: 0.9em; margin-top: 4px;">應收：$${order.totalAmount || 0}</div>
+        </div>
+      `;
     });
 
-    for (const [date, ordersInDate] of Object.entries(groupedByDate)) {
-      let html = `<div style="background:#e9ecef; padding:8px 12px; font-weight:bold; color:#495057; border-radius:4px; margin-top:14px; margin-bottom:8px;">📅 取餐日：${date}（共 ${ordersInDate.length} 單）</div>`;
-      ordersInDate.forEach(order => {
-        const time = (order.pickupTime || '').split(' ')[1] || '';
-        const grouped = groupAndSortItems(order.items || []);
-        const itemsText = grouped.flatMap(g =>
-          g.items.map(i => `[${g.shortCategory}] ${i.name}${i.addonsText ? `(+${i.addonsText})` : ''} x${i.qty}`)
-        ).join('、');
-        const couponNote = getCouponText(order);
-
-        html += `
-          <div class="future-order-item">
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-              <strong style="color:#d9534f;">取餐時間：${time}</strong>
-              <span style="color:#555;">${order.customerName || '顧客'} (*${getDisplayCode(order)})</span>
-            </div>
-            <div style="color:#222; line-height:1.5; font-size:1.05em;">${itemsText}</div>
-            ${couponNote ? `<div style="color:#d35400; font-size:0.9em; font-weight:bold; margin-top:3px;">🎁 ${couponNote}</div>` : ''}
-            <div style="text-align:right; color:#777; font-size:0.9em;">總計：$${getOrderAmount(order)}</div>
-          </div>
-        `;
-      });
-      listContainer.innerHTML += html;
-    }
+    listContainer.innerHTML += html;
   }
+
   document.getElementById('future-orders-modal').classList.remove('hidden');
 }
 
 function closeFutureOrdersModal() {
   document.getElementById('future-orders-modal').classList.add('hidden');
 }
+
 document.getElementById('btn-future-orders').addEventListener('click', openFutureOrdersModal);
-document.getElementById('btn-close-future-x').addEventListener('click', closeFutureOrdersModal);
-document.getElementById('btn-close-future-bottom').addEventListener('click', closeFutureOrdersModal);
+document.getElementById('btn-close-future-modal').addEventListener('click', closeFutureOrdersModal);
+document.getElementById('btn-close-future-modal-x').addEventListener('click', closeFutureOrdersModal);
 
 // ==========================================
-// 7. 櫃檯現場會員優惠券核銷（依手機號碼查詢）
+// 6. 現場客人優惠券查詢與核銷
 // ==========================================
-const redeemModal = document.getElementById('redeem-coupon-modal');
-document.getElementById('btn-open-redeem').addEventListener('click', () => {
-  redeemModal.classList.remove('hidden');
+let currentRedeemUid = null;
+
+function openRedeemModal() {
+  document.getElementById('redeem-phone-input').value = '';
+  document.getElementById('redeem-member-info').innerText = '';
+  document.getElementById('redeem-coupons-list').innerHTML = '';
+  currentRedeemUid = null;
+  document.getElementById('redeem-coupon-modal').classList.remove('hidden');
   document.getElementById('redeem-phone-input').focus();
-});
-const closeRedeemModal = () => redeemModal.classList.add('hidden');
-document.getElementById('btn-close-redeem-x').addEventListener('click', closeRedeemModal);
-document.getElementById('btn-close-redeem-bottom').addEventListener('click', closeRedeemModal);
+}
+
+function closeRedeemModal() {
+  document.getElementById('redeem-coupon-modal').classList.add('hidden');
+}
 
 async function searchMemberCoupons() {
   const phone = document.getElementById('redeem-phone-input').value.trim();
@@ -771,73 +837,83 @@ async function searchMemberCoupons() {
   const listEl = document.getElementById('redeem-coupons-list');
 
   if (!phone) return alert("請輸入客人手機號碼！");
-  infoEl.innerText = '查詢中...';
+  infoEl.innerText = "查詢中...";
   listEl.innerHTML = '';
 
   try {
     const userQ = query(collection(db, "users"), where("phone", "==", phone));
     const userSnap = await getDocs(userQ);
+
     if (userSnap.empty) {
-      infoEl.innerText = '';
-      listEl.innerHTML = '<div style="text-align:center; color:#dc3545; padding:20px 0;">查無此手機號碼的會員資料</div>';
+      infoEl.innerText = "❌ 查無此手機號碼的會員資料。";
       return;
     }
 
     const memberDoc = userSnap.docs[0];
     const member = memberDoc.data();
-    const uid = memberDoc.id;
-    infoEl.innerText = `👤 會員：${member.name || '顧客'} ｜ 累積消費：$${member.totalSpent || 0}`;
+    currentRedeemUid = memberDoc.id;
+    infoEl.innerText = `👤 會員：${member.name || '顧客'}（累積消費 $${member.totalSpent || 0}）`;
 
-    const couponsSnap = await getDocs(query(collection(db, "users", uid, "coupons"), where("isUsed", "==", false)));
+    const couponsSnap = await getDocs(collection(db, "users", currentRedeemUid, "coupons"));
     const todayStr = new Date().toLocaleDateString('en-CA');
-    const available = [];
-    couponsSnap.forEach(cDoc => {
-      const c = { id: cDoc.id, ...cDoc.data() };
-      if (!c.expiresAt || c.expiresAt >= todayStr) available.push(c);
+    const validList = [];
+
+    couponsSnap.forEach(d => {
+      const c = { id: d.id, ...d.data() };
+      if (!c.isUsed && (!c.expiresAt || c.expiresAt >= todayStr)) validList.push(c);
     });
 
-    if (available.length === 0) {
-      listEl.innerHTML = '<div style="text-align:center; color:#999; padding:20px 0;">此會員目前無可用的優待券</div>';
+    if (validList.length === 0) {
+      listEl.innerHTML = '<div style="text-align:center; color:#999; padding: 20px 0;">此會員目前沒有可用的優待券。</div>';
       return;
     }
 
-    available.forEach(c => {
-      const desc = (c.type === 'gift' || c.type === 'item') ? `贈品：${c.value}` : `折抵：$${c.value}`;
-      const cond = `${c.minSpend ? `滿 $${c.minSpend} 可用` : '無低消'}${c.weekdayOnly ? '・限平日' : ''}`;
-      listEl.innerHTML += `
-        <div class="coupon-row">
+    listEl.innerHTML = validList.map(c => {
+      const desc = c.type === 'discount' ? `折抵現金 $${c.value}` : `贈送：${c.value}`;
+      const weekdayTag = c.weekdayOnly ? ' <span style="background:#fff3cd; color:#856404; padding:2px 6px; border-radius:4px; font-size:0.8em;">僅限平日</span>' : '';
+      return `
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fff8e6; border: 1px solid #ffe082; border-radius: 8px; padding: 12px; margin-bottom: 10px;">
           <div>
-            <div style="font-weight:bold; color:#d35400; font-size:1.05em;">🎟️ ${c.title}</div>
-            <div style="font-size:0.9em; color:#333; margin-top:2px;">${desc}（${cond}）</div>
-            ${c.expiresAt ? `<div style="font-size:0.8em; color:#888;">效期至：${c.expiresAt}</div>` : ''}
+            <div style="font-weight: bold; color: #333;">🎟️ ${c.title}${weekdayTag}</div>
+            <div style="color: #d84315; font-weight: bold; margin: 2px 0;">${desc}</div>
+            <div style="font-size: 0.82em; color: #666;">低消：$${c.minSpend || 0} ｜ 效期至 ${c.expiresAt || '無限期'}</div>
           </div>
-          <button onclick="redeemMemberCoupon('${uid}', '${c.id}', '${c.title.replace(/'/g, "\\'")}')" style="background:#28a745; color:white; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; cursor:pointer; white-space:nowrap;">✅ 核銷</button>
+          <button class="btn-redeem-now" data-coupon-id="${c.id}" data-coupon-title="${c.title}" style="background: #28a745; color: white; border: none; padding: 10px 14px; border-radius: 6px; font-weight: bold; cursor: pointer; white-space: nowrap;">✅ 核銷</button>
         </div>
       `;
-    });
+    }).join('');
   } catch (err) {
     console.error("查詢會員優惠券失敗", err);
-    infoEl.innerText = '';
-    listEl.innerHTML = '<div style="text-align:center; color:#dc3545; padding:20px 0;">查詢失敗，請檢查網路或權限</div>';
+    infoEl.innerText = "查詢失敗，請檢查網路或權限設定。";
   }
 }
 
-document.getElementById('btn-search-member').addEventListener('click', searchMemberCoupons);
-document.getElementById('redeem-phone-input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') searchMemberCoupons();
-});
+document.getElementById('redeem-coupons-list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.btn-redeem-now');
+  if (!btn || !currentRedeemUid) return;
 
-window.redeemMemberCoupon = async (uid, couponId, title) => {
-  if (!confirm(`確認現場核銷優惠券【${title}】？\n核銷後將立即從客人手機上失效。`)) return;
+  const couponId = btn.dataset.couponId;
+  const title = btn.dataset.couponTitle;
+  if (!confirm(`確定要現場核銷「${title}」嗎？核銷後即無法恢復。`)) return;
+
+  btn.disabled = true;
   try {
-    await updateDoc(doc(db, "users", uid, "coupons", couponId), {
+    await updateDoc(doc(db, "users", currentRedeemUid, "coupons", couponId), {
       isUsed: true,
       usedAt: serverTimestamp(),
       usedBy: `pos_counter_${currentStoreId}`
     });
-    alert(`✅ 已核銷【${title}】！`);
+    alert(`✅ 已成功核銷「${title}」！`);
     searchMemberCoupons();
   } catch (err) {
-    alert("核銷失敗：" + err.message);
+    console.error("核銷失敗", err);
+    alert("核銷失敗，請確認權限。");
+    btn.disabled = false;
   }
-};
+});
+
+document.getElementById('btn-open-redeem-modal').addEventListener('click', openRedeemModal);
+document.getElementById('btn-close-redeem').addEventListener('click', closeRedeemModal);
+document.getElementById('btn-close-redeem-x').addEventListener('click', closeRedeemModal);
+document.getElementById('btn-search-member-coupons').addEventListener('click', searchMemberCoupons);
+document.getElementById('redeem-phone-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchMemberCoupons(); });
