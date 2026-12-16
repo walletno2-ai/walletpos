@@ -1,17 +1,14 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
 import {
-  getAuth, signInWithPopup, signInAnonymously, GoogleAuthProvider,
-  onAuthStateChanged, signOut
-} from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
-import {
-  getFirestore, doc, getDoc, getDocs, collection, addDoc, setDoc, updateDoc, deleteDoc,
-  onSnapshot, query, where, runTransaction, serverTimestamp
+  getFirestore, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
+  collection, onSnapshot, serverTimestamp, runTransaction, query, where
 } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js";
 
 // ==========================================
-// 0. 專案設定區（請填入您的 LINE LIFF ID 與 Firebase 設定）
+// 0. 專案設定區（保留您的真實設定）
 // ==========================================
-const MY_LIFF_ID = "2013111851-nktf332c"; // TODO: 替換為步驟一取得的 LIFF ID（例：2001234567-AbCdEfGh）
+const MY_LIFF_ID = "2013111851-nktf332c";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDjz0VUwlzRaxchvxVz-uWmOcCbEWUlKho",
@@ -22,81 +19,73 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth();
 const db = getFirestore();
-const provider = new GoogleAuthProvider();
 
 // ==========================================
 // 1. 全域狀態與網址參數解析
 // ==========================================
 const urlParams = new URLSearchParams(window.location.search);
 const paramStore = urlParams.get('store');
-const isOnsiteMode = urlParams.get('mode') === 'onsite';
+const paramMode = urlParams.get('mode'); // 支援 ?mode=onsite
+
+const loginStoreSelect = document.getElementById('customer-store-select');
+const appStoreSelect = document.getElementById('app-store-select');
 
 let currentStoreId = paramStore || '1_鳳山';
-let activeMemberId = null; // 統一會員識別碼（LINE 環境為 LINE userId；網頁環境為 Google uid）
-let isLiffEnvironment = false;
-let appInitialized = false;
+let activeLineUserId = null;
+let currentOrderMode = paramMode === 'onsite' ? 'onsite_dinein' : 'online';
+let currentUserProfile = null;
+let cart = [];
+let fullMenuData = [];
+let currentCategory = '全部';
+let selectedCouponId = '';
 
 let unsubUser = null;
 let unsubMarketing = null;
 let unsubCoupons = null;
 let unsubMenu = null;
 let unsubBaseSlots = null;
-let unsubCalendar = null;
 let unsubDailySlots = null;
 let unsubOrders = null;
 
-let fullMenuData = [];
-let currentCategory = 'ALL';
-let cart = [];
-let selectedCouponId = '';
-
-let userProfile = {
-  name: '顧客',
-  phone: '',
-  totalSpent: 0,
-  birthMonth: null,
-  isBlacklisted: false
-};
-
 let marketingConfig = {
-  levels: [{ name: "偶爾路過的蛋餅人", threshold: 0, rewardTitle: "", rewardType: "none" }],
+  levels: [
+    { name: "偶爾路過的蛋餅人", threshold: 0, rewardTitle: "無", rewardType: "none" },
+    { name: "奶茶微糖戰士", threshold: 800, rewardTitle: "奶茶一杯", rewardType: "item", rewardValue: "奶茶一杯" },
+    { name: "肥貓糾察隊", threshold: 1800, rewardTitle: "50$蛋餅任選", rewardType: "discount", rewardValue: 50 },
+    { name: "大冰奶特級大師", threshold: 2500, rewardTitle: "雞塊+奶茶一組", rewardType: "item", rewardValue: "雞塊+奶茶一組" }
+  ],
   achievements: [{ icon: "👶", name: "早餐初心", threshold: 0 }],
   monthlyCoupons: {},
   birthdayGift: { enabled: false }
 };
-
 let userCoupons = [];
-let baseSlotsData = { weekday: {}, holiday: {} };
-let monthCalendarData = {};
-let dailyUsedData = {};
-let activePickupOrderId = null;
+
+let baseSlotsSettings = { weekday: {}, holiday: {} };
+let dailySlotsUsage = {};
+let calendarSettings10Days = {};
+
+const timeSlotsList = [];
+for (let h = 6; h <= 13; h++) {
+  timeSlotsList.push(`${String(h).padStart(2, '0')}:00`);
+  if (h !== 13) timeSlotsList.push(`${String(h).padStart(2, '0')}:30`);
+}
 
 // ==========================================
-// 2. 初始化分店下拉選單
+// 2. 動態載入分店清單
 // ==========================================
 async function initCustomerBranches() {
-  const loginStoreSelect = document.getElementById('login-store-select') || document.getElementById('customer-store-select');
-  const appStoreSelect = document.getElementById('app-store-select');
-
   try {
     const snap = await getDocs(collection(db, "branches"));
     const activeBranches = [];
-
     snap.forEach(d => {
       const data = d.data();
       if (data.info?.isActive !== false) {
-        activeBranches.push({
-          id: d.id,
-          name: data.info?.name || d.id
-        });
+        activeBranches.push({ id: d.id, name: data.info?.name || d.id });
       }
     });
 
     if (activeBranches.length > 0) {
-      const optionsHtml = activeBranches.map(b =>
-        `<option value="${b.id}">${b.name}</option>`
-      ).join('');
-
+      const optionsHtml = activeBranches.map(b => `<option value="${b.id}">${b.name}</option>`).join('');
       if (loginStoreSelect) loginStoreSelect.innerHTML = optionsHtml;
       if (appStoreSelect) appStoreSelect.innerHTML = optionsHtml;
 
@@ -109,272 +98,178 @@ async function initCustomerBranches() {
     console.error("讀取分店清單失敗，使用預設分店：", err);
   }
 }
-
-initCustomerBranches();
+const branchesReadyPromise = initCustomerBranches();
 
 function handleStoreChange(newStoreId) {
-  if (!newStoreId || newStoreId === currentStoreId) return;
+  if (!newStoreId) return;
   currentStoreId = newStoreId;
+  if (loginStoreSelect) loginStoreSelect.value = newStoreId;
+  if (appStoreSelect) appStoreSelect.value = newStoreId;
 
-  const loginStoreSelect = document.getElementById('login-store-select') || document.getElementById('customer-store-select');
-  const appStoreSelect = document.getElementById('app-store-select');
-  if (loginStoreSelect) loginStoreSelect.value = currentStoreId;
-  if (appStoreSelect) appStoreSelect.value = currentStoreId;
-
-  if (cart.length > 0) {
+  if (activeLineUserId && currentUserProfile?.phone) {
     cart = [];
     selectedCouponId = '';
     renderCart();
-  }
-
-  if (activeMemberId) {
     loadStoreMenu();
-    listenToTimeSlots();
+    loadCalendarSettingsFor10Days();
   }
 }
 
-document.getElementById('login-store-select')?.addEventListener('change', (e) => handleStoreChange(e.target.value));
-document.getElementById('customer-store-select')?.addEventListener('change', (e) => handleStoreChange(e.target.value));
-document.getElementById('app-store-select')?.addEventListener('change', (e) => handleStoreChange(e.target.value));
+loginStoreSelect?.addEventListener('change', (e) => handleStoreChange(e.target.value));
+appStoreSelect?.addEventListener('change', (e) => handleStoreChange(e.target.value));
 
 // ==========================================
-// 3. 雙軌登入引擎（LINE LIFF 自動無感登入 ＋ 網頁版 Google 登入備援）
+// 3. LINE 會員登入驗證（對應 #btn-line-login）
 // ==========================================
-async function startAppAuth() {
-  // 檢查是否有載入 LIFF SDK 且已填入 LIFF ID
-  if (window.liff && MY_LIFF_ID && MY_LIFF_ID !== "YOUR_LIFF_ID") {
-    try {
-      await window.liff.init({ liffId: MY_LIFF_ID });
+async function initLineLogin() {
+  const statusText = document.getElementById('login-status-text');
+  const loginBtn = document.getElementById('btn-line-login');
 
-      // 若在 LINE 內建瀏覽器中開啟，直接自動登入，完全不跳出 LINE
-      if (window.liff.isInClient()) {
-        isLiffEnvironment = true;
-        if (!window.liff.isLoggedIn()) {
-          window.liff.login({ redirectUri: window.location.href });
-          return;
-        }
+  if (!window.liff) {
+    if (statusText) statusText.innerText = "⚠️ LINE SDK 載入失敗，請檢查網路連線並重新整理。";
+    return;
+  }
 
-        const profile = await window.liff.getProfile();
-        // 背景建立 Firebase 匿名連線以通過 Firestore 安全規則驗證
-        if (!auth.currentUser) {
-          await signInAnonymously(auth);
-        }
+  try {
+    await window.liff.init({ liffId: MY_LIFF_ID });
 
-        await bootstrapMemberSession({
-          memberId: profile.userId,
-          displayName: profile.displayName || 'LINE 顧客',
-          email: '',
-          loginProvider: 'line'
-        });
-        return;
+    if (window.liff.isLoggedIn()) {
+      if (loginBtn) {
+        loginBtn.disabled = true;
+        loginBtn.innerText = "LINE 會員驗證中...";
       }
-    } catch (err) {
-      console.error("LINE LIFF 初始化失敗，退回網頁登入模式：", err);
+      const profile = await window.liff.getProfile();
+      await startLineMemberSession(profile);
     }
+  } catch (err) {
+    console.error("LINE LIFF 初始化失敗：", err);
+    if (statusText) statusText.innerText = "LINE 初始化失敗，請確認是從 https://liff.line.me/" + MY_LIFF_ID + " 開啟。";
   }
-
-  // 非 LINE 內建瀏覽器（電腦或外部 Safari/Chrome）：走原本 Google 登入監聽
-  onAuthStateChanged(auth, async (user) => {
-    if (isLiffEnvironment) return;
-    if (user && !user.isAnonymous) {
-      await bootstrapMemberSession({
-        memberId: user.uid,
-        displayName: user.displayName || '顧客',
-        email: user.email || '',
-        loginProvider: 'google'
-      });
-    } else {
-      cleanupListeners();
-      document.getElementById('login-section')?.classList.remove('hidden');
-      document.getElementById('main-app')?.classList.add('hidden');
-      document.getElementById('phone-modal')?.classList.add('hidden');
-    }
-  });
 }
 
-async function bootstrapMemberSession({ memberId, displayName, email, loginProvider }) {
-  activeMemberId = memberId;
-  const userRef = doc(db, "users", memberId);
+document.getElementById('btn-line-login')?.addEventListener('click', () => {
+  if (!window.liff) {
+    return alert("LINE SDK 尚未載入完成，請稍候或重新整理網頁。");
+  }
+  if (!window.liff.isLoggedIn()) {
+    window.liff.login({ redirectUri: window.location.href });
+  }
+});
+
+async function startLineMemberSession(lineProfile) {
+  await branchesReadyPromise;
+  if (!currentStoreId) {
+    alert("目前暫無開放線上點餐的門市，請稍後再試。");
+    return;
+  }
+
+  if (!auth.currentUser) {
+    await signInAnonymously(auth);
+  }
+
+  activeLineUserId = lineProfile.userId;
+  document.getElementById('login-section')?.classList.add('hidden');
+  if (appStoreSelect) appStoreSelect.value = currentStoreId;
+
+  const userRef = doc(db, "users", activeLineUserId);
   const userSnap = await getDoc(userRef);
 
   if (!userSnap.exists()) {
     await setDoc(userRef, {
-      name: displayName,
-      email: email,
-      loginProvider: loginProvider,
-      phone: '',
-      totalSpent: 0,
+      name: lineProfile.displayName || 'LINE 顧客',
+      pictureUrl: lineProfile.pictureUrl || '',
+      loginProvider: 'line',
+      phone: "",
       globalPoints: 0,
+      totalSpent: 0,
       noShowCount: 0,
       isBlacklisted: false,
-      role: 'customer',
       createdAt: serverTimestamp()
     });
-  } else if (userSnap.data().isBlacklisted === true) {
-    alert("抱歉，您的帳號目前已被限制使用線上點餐功能，請直接至門市現場點餐。");
-    handleLogout();
-    return;
+  } else if (lineProfile.displayName && userSnap.data().name !== lineProfile.displayName) {
+    await setDoc(userRef, { name: lineProfile.displayName }, { merge: true });
   }
 
-  document.getElementById('login-section')?.classList.add('hidden');
-  document.getElementById('main-app')?.classList.remove('hidden');
-
-  // 在 LINE 內建視窗中隱藏登出按鈕（或改為關閉視窗），符合原生操作習慣
-  const logoutBtn = document.getElementById('btn-logout');
-  if (logoutBtn && isLiffEnvironment) {
-    logoutBtn.innerText = '關閉';
-  }
-
-  if (!appInitialized) {
-    appInitialized = true;
-    listenToUserProfile(memberId);
-    listenToMarketingConfig();
-    listenToUserCoupons(memberId);
-    loadStoreMenu();
-    listenToTimeSlots();
-    listenToUserOrders(memberId);
-    initDateSelector();
-  }
-}
-
-function handleLogout() {
-  if (isLiffEnvironment && window.liff) {
-    window.liff.closeWindow();
-  } else {
-    signOut(auth);
-  }
-}
-
-document.getElementById('btn-google-login')?.addEventListener('click', async () => {
-  try {
-    await signInWithPopup(auth, provider);
-  } catch (error) {
-    if (error.code !== 'auth/popup-closed-by-user') {
-      console.error("Google 登入錯誤:", error);
-      alert("登入失敗，請確認網路連線或改用 LINE 開啟點餐。");
-    }
-  }
-});
-
-document.getElementById('btn-logout')?.addEventListener('click', handleLogout);
-
-function cleanupListeners() {
-  if (unsubUser) { unsubUser(); unsubUser = null; }
-  if (unsubMarketing) { unsubMarketing(); unsubMarketing = null; }
-  if (unsubCoupons) { unsubCoupons(); unsubCoupons = null; }
-  if (unsubMenu) { unsubMenu(); unsubMenu = null; }
-  if (unsubBaseSlots) { unsubBaseSlots(); unsubBaseSlots = null; }
-  if (unsubCalendar) { unsubCalendar(); unsubCalendar = null; }
-  if (unsubDailySlots) { unsubDailySlots(); unsubDailySlots = null; }
-  if (unsubOrders) { unsubOrders(); unsubOrders = null; }
-  activeMemberId = null;
-  appInitialized = false;
-}
-
-// 啟動登入流程
-startAppAuth();
-
-// ==========================================
-// 4. 會員資料、手機綁定與生日月份設定
-// ==========================================
-function listenToUserProfile(memberId) {
   if (unsubUser) unsubUser();
-  unsubUser = onSnapshot(doc(db, "users", memberId), (snap) => {
+  let appInitialized = false;
+
+  unsubUser = onSnapshot(userRef, (snap) => {
     if (!snap.exists()) return;
-    const data = snap.data();
+    currentUserProfile = snap.data();
 
-    if (data.isBlacklisted === true) {
-      alert("抱歉，您的帳號目前已被限制使用線上點餐功能，請直接至門市現場點餐。");
-      handleLogout();
-      return;
-    }
+    if (!currentUserProfile.phone) {
+      document.getElementById('main-app')?.classList.add('hidden');
+      document.getElementById('phone-modal')?.classList.remove('hidden');
+    } else {
+      document.getElementById('phone-modal')?.classList.add('hidden');
+      document.getElementById('main-app')?.classList.remove('hidden');
+      renderUserStatus(currentUserProfile);
 
-    userProfile = {
-      name: data.name || '顧客',
-      phone: data.phone || '',
-      totalSpent: data.totalSpent || 0,
-      birthMonth: data.birthMonth || null,
-      isBlacklisted: false
-    };
-
-    const phoneModal = document.getElementById('phone-modal');
-    if (phoneModal) {
-      if (!userProfile.phone) {
-        phoneModal.classList.remove('hidden');
-      } else {
-        phoneModal.classList.add('hidden');
+      if (!appInitialized) {
+        appInitialized = true;
+        applyOrderModeUI(currentOrderMode);
+        listenToMarketingConfig();
+        listenToUserCoupons(activeLineUserId);
+        loadStoreMenu();
+        loadCalendarSettingsFor10Days();
+        listenToUserOrders(activeLineUserId);
       }
     }
-
-    const bdayBtn = document.getElementById('btn-open-bday-set');
-    const bdayDisplay = document.getElementById('user-bday-display');
-    if (userProfile.birthMonth) {
-      if (bdayBtn) bdayBtn.classList.add('hidden');
-      if (bdayDisplay) bdayDisplay.innerText = `🎂 ${userProfile.birthMonth}月壽星`;
-    } else {
-      if (bdayBtn) bdayBtn.classList.remove('hidden');
-      if (bdayDisplay) bdayDisplay.innerText = '';
-    }
-
-    renderUserStatusAndRewards();
   });
 }
 
+document.getElementById('btn-logout')?.addEventListener('click', () => {
+  if (window.liff && window.liff.isInClient()) {
+    window.liff.closeWindow();
+  } else if (window.liff && window.liff.isLoggedIn()) {
+    window.liff.logout();
+    window.location.reload();
+  }
+});
+
+initLineLogin();
+
+// ==========================================
+// 4. 新客綁定手機與生日月份（對應 #input-user-birthmonth）
+// ==========================================
 document.getElementById('btn-save-phone')?.addEventListener('click', async () => {
-  if (!activeMemberId) return;
+  if (!activeLineUserId) return;
   const phoneVal = document.getElementById('input-user-phone')?.value.trim() || '';
-  const bdayVal = document.getElementById('input-user-bday-month')?.value || '';
+  const birthVal = document.getElementById('input-user-birthmonth')?.value || '';
+
   if (!/^09\d{8}$/.test(phoneVal)) {
     return alert("請輸入正確的 10 碼手機號碼（例：0912345678）");
   }
 
   const payload = { phone: phoneVal };
-  if (bdayVal) payload.birthMonth = parseInt(bdayVal, 10);
+  if (birthVal) payload.birthMonth = parseInt(birthVal, 10);
 
   const btn = document.getElementById('btn-save-phone');
   btn.disabled = true;
   try {
-    await setDoc(doc(db, "users", activeMemberId), payload, { merge: true });
+    await setDoc(doc(db, "users", activeLineUserId), payload, { merge: true });
     alert("綁定成功！歡迎開始點餐。");
   } catch (err) {
-    console.error("綁定失敗", err);
+    console.error("綁定手機失敗", err);
     alert("綁定失敗，請稍後再試。");
   } finally {
     btn.disabled = false;
   }
 });
 
-document.getElementById('btn-open-bday-set')?.addEventListener('click', async () => {
-  if (!activeMemberId) return;
-  const input = prompt("請輸入您的出生月份（1～12 的數字）。\n⚠️ 注意：送出後將鎖定不可修改，每年壽星月自動發送生日禮！");
-  if (input === null) return;
-  const m = parseInt(input.trim(), 10);
-  if (isNaN(m) || m < 1 || m > 12) return alert("請輸入 1 到 12 之間的正確月份！");
-
-  try {
-    await setDoc(doc(db, "users", activeMemberId), { birthMonth: m }, { merge: true });
-    alert(`🎂 已鎖定您為 ${m} 月壽星！`);
-  } catch (err) {
-    console.error("設定生日失敗", err);
-    alert("設定失敗，可能已設定過或權限不足。");
-  }
-});
-
 // ==========================================
-// 5. 行銷設定、會員等級、成就與自動發券引擎
+// 5. 會員狀態看板、數位會員名片與優待券系統
 // ==========================================
 function listenToMarketingConfig() {
   if (unsubMarketing) unsubMarketing();
   unsubMarketing = onSnapshot(doc(db, "config", "marketing"), (snap) => {
     if (snap.exists()) {
       const data = snap.data();
-      marketingConfig = {
-        levels: data.levels?.length ? data.levels : marketingConfig.levels,
-        achievements: data.achievements?.length ? data.achievements : marketingConfig.achievements,
-        monthlyCoupons: data.monthlyCoupons || {},
-        birthdayGift: data.birthdayGift || { enabled: false }
-      };
-      renderUserStatusAndRewards();
+      if (data.levels?.length) marketingConfig.levels = data.levels;
+      if (data.achievements?.length) marketingConfig.achievements = data.achievements;
+      marketingConfig.monthlyCoupons = data.monthlyCoupons || {};
+      marketingConfig.birthdayGift = data.birthdayGift || { enabled: false };
+      if (currentUserProfile) renderUserStatus(currentUserProfile);
     }
   });
 }
@@ -384,61 +279,80 @@ function listenToUserCoupons(memberId) {
   unsubCoupons = onSnapshot(collection(db, "users", memberId, "coupons"), (snap) => {
     userCoupons = [];
     snap.forEach(d => userCoupons.push({ id: d.id, ...d.data() }));
-    updateCouponBadgeAndSelect();
-    renderCouponsModalList();
+    updateCouponDropdown();
+    renderCouponsModal();
   });
 }
 
-async function renderUserStatusAndRewards() {
-  const spent = userProfile.totalSpent || 0;
+function getValidCoupons() {
+  const todayStr = new Date().toLocaleDateString('en-CA');
+  return userCoupons.filter(c => !c.isUsed && (!c.expiresAt || c.expiresAt >= todayStr));
+}
+
+async function renderUserStatus(profile) {
+  const spent = profile.totalSpent || 0;
   const greetingEl = document.getElementById('user-greeting');
-  const pointsEl = document.getElementById('user-points');
-  if (greetingEl) greetingEl.innerText = `哈囉，${userProfile.name}`;
-  if (pointsEl) pointsEl.innerText = `累積消費：$${spent}`;
+  const spentEl = document.getElementById('user-spent');
+  if (greetingEl) greetingEl.innerText = profile.name || 'LINE 會員';
+  if (spentEl) spentEl.innerText = spent;
 
   const sortedLevels = [...marketingConfig.levels].sort((a, b) => (a.threshold || 0) - (b.threshold || 0));
   let currentLevel = sortedLevels[0];
-  let nextLevel = null;
+  let nextLevel = sortedLevels[1] || { name: "封頂滿等", threshold: currentLevel.threshold, rewardTitle: "最高榮譽" };
 
   for (let i = 0; i < sortedLevels.length; i++) {
     if (spent >= (sortedLevels[i].threshold || 0)) {
       currentLevel = sortedLevels[i];
-      nextLevel = sortedLevels[i + 1] || null;
+      nextLevel = sortedLevels[i + 1] || { name: "封頂滿等", threshold: currentLevel.threshold, rewardTitle: "最高榮譽" };
     }
   }
 
-  const levelNameEl = document.getElementById('user-level-name');
-  const progressTextEl = document.getElementById('level-progress-text');
-  const progressBarEl = document.getElementById('level-progress-bar');
+  document.getElementById('user-level-name').innerText = currentLevel.name;
+  document.getElementById('next-level-name').innerText = nextLevel.name;
 
-  if (levelNameEl) levelNameEl.innerText = currentLevel.name;
-  if (progressTextEl && progressBarEl) {
-    if (nextLevel) {
-      const diff = nextLevel.threshold - spent;
-      const range = Math.max(1, nextLevel.threshold - (currentLevel.threshold || 0));
-      const pct = Math.min(100, Math.max(0, Math.round(((spent - (currentLevel.threshold || 0)) / range) * 100)));
-      progressTextEl.innerText = `再消費 $${diff} 升級「${nextLevel.name}」`;
-      progressBarEl.style.width = `${pct}%`;
-    } else {
-      progressTextEl.innerText = `已達最高榮譽等級！`;
-      progressBarEl.style.width = `100%`;
-    }
+  const diff = nextLevel.threshold - spent;
+  document.getElementById('level-diff').innerText = diff > 0 ? diff : 0;
+  document.getElementById('level-reward').innerText = nextLevel.rewardTitle || nextLevel.reward || "無";
+
+  const progressPercent = diff > 0
+    ? Math.min(100, Math.max(0, ((spent - currentLevel.threshold) / (nextLevel.threshold - currentLevel.threshold)) * 100))
+    : 100;
+  document.getElementById('level-progress').style.width = `${progressPercent}%`;
+
+  const badgesContainer = document.getElementById('user-badges');
+  const unlocked = marketingConfig.achievements.filter(a => spent >= (a.threshold || 0));
+  badgesContainer.innerHTML = unlocked.length > 0
+    ? unlocked.map(a => `<span class="badge">${a.icon || '🏅'} ${a.name}</span>`).join('')
+    : '<span class="badge">👶 早餐初心</span>';
+
+  // 更新數位會員名片資料
+  document.getElementById('mc-name').innerText = profile.name || 'LINE 會員';
+  document.getElementById('mc-level').innerText = `👑 ${currentLevel.name}`;
+  const rawPhone = profile.phone || '';
+  document.getElementById('mc-phone').innerText = rawPhone.length === 10
+    ? `${rawPhone.slice(0, 4)}-${rawPhone.slice(4, 7)}-${rawPhone.slice(7)}`
+    : rawPhone;
+  document.getElementById('mc-spent').innerText = `$${spent}`;
+
+  // 黑名單防護
+  const alertBox = document.getElementById('system-alert');
+  const btnCheckout = document.getElementById('btn-checkout');
+  if (profile.isBlacklisted === true) {
+    alertBox.classList.remove('hidden');
+    btnCheckout.disabled = true;
+    btnCheckout.innerText = "帳號已限制點餐";
+  } else {
+    alertBox.classList.add('hidden');
+    btnCheckout.innerText = "確認送出訂單";
+    btnCheckout.disabled = cart.length === 0;
   }
 
-  const badgesEl = document.getElementById('user-badges');
-  if (badgesEl) {
-    const unlocked = marketingConfig.achievements.filter(a => spent >= (a.threshold || 0));
-    badgesEl.innerHTML = unlocked.length > 0
-      ? unlocked.map(a => `<span class="badge">${a.icon || '🏅'} ${a.name}</span>`).join(' ')
-      : '<span class="badge">👶 早餐初心</span>';
-  }
-
-  if (activeMemberId && userProfile.phone) {
-    await checkAndIssueAutoCoupons(activeMemberId, sortedLevels, spent);
+  if (activeLineUserId && profile.phone) {
+    await checkAndIssueAutoCoupons(activeLineUserId, sortedLevels, spent, profile.birthMonth);
   }
 }
 
-async function checkAndIssueAutoCoupons(memberId, sortedLevels, spent) {
+async function checkAndIssueAutoCoupons(memberId, sortedLevels, spent, birthMonth) {
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
@@ -448,10 +362,8 @@ async function checkAndIssueAutoCoupons(memberId, sortedLevels, spent) {
   for (let i = 0; i < sortedLevels.length; i++) {
     const lv = sortedLevels[i];
     if (spent >= (lv.threshold || 0) && lv.rewardType && lv.rewardType !== 'none' && lv.rewardTitle) {
-      const couponDocId = `level_${i}_${lv.threshold}`;
-      const cRef = doc(db, "users", memberId, "coupons", couponDocId);
-      const cSnap = await getDoc(cRef);
-      if (!cSnap.exists()) {
+      const cRef = doc(db, "users", memberId, "coupons", `level_${i}_${lv.threshold}`);
+      if (!(await getDoc(cRef)).exists()) {
         await setDoc(cRef, {
           title: lv.rewardTitle,
           type: lv.rewardType,
@@ -467,11 +379,9 @@ async function checkAndIssueAutoCoupons(memberId, sortedLevels, spent) {
   }
 
   const monthCfg = marketingConfig.monthlyCoupons?.[String(month)] || marketingConfig.monthlyCoupons?.[ymKey];
-  if (monthCfg && monthCfg.enabled && monthCfg.title) {
-    const mCouponId = `monthly_${ymKey}`;
-    const mRef = doc(db, "users", memberId, "coupons", mCouponId);
-    const mSnap = await getDoc(mRef);
-    if (!mSnap.exists()) {
+  if (monthCfg?.enabled && monthCfg.title) {
+    const mRef = doc(db, "users", memberId, "coupons", `monthly_${ymKey}`);
+    if (!(await getDoc(mRef)).exists()) {
       await setDoc(mRef, {
         title: monthCfg.title,
         type: monthCfg.type || 'discount',
@@ -486,11 +396,9 @@ async function checkAndIssueAutoCoupons(memberId, sortedLevels, spent) {
   }
 
   const bGift = marketingConfig.birthdayGift;
-  if (bGift && bGift.enabled && userProfile.birthMonth === month && bGift.title) {
-    const bCouponId = `bday_${year}_${month}`;
-    const bRef = doc(db, "users", memberId, "coupons", bCouponId);
-    const bSnap = await getDoc(bRef);
-    if (!bSnap.exists()) {
+  if (bGift?.enabled && birthMonth === month && bGift.title) {
+    const bRef = doc(db, "users", memberId, "coupons", `bday_${year}_${month}`);
+    if (!(await getDoc(bRef)).exists()) {
       await setDoc(bRef, {
         title: bGift.title,
         type: bGift.type || 'item',
@@ -505,200 +413,211 @@ async function checkAndIssueAutoCoupons(memberId, sortedLevels, spent) {
   }
 }
 
-function getValidCoupons() {
-  const todayStr = new Date().toLocaleDateString('en-CA');
-  return userCoupons.filter(c => !c.isUsed && (!c.expiresAt || c.expiresAt >= todayStr));
-}
-
-function updateCouponBadgeAndSelect() {
+function updateCouponDropdown() {
+  const select = document.getElementById('cart-coupon-select');
+  if (!select) return;
   const valid = getValidCoupons();
-  const badgeEl = document.getElementById('coupon-count-badge');
-  if (badgeEl) {
-    badgeEl.innerText = valid.length;
-    if (valid.length > 0) badgeEl.classList.remove('hidden');
-    else badgeEl.classList.add('hidden');
-  }
+  const prev = selectedCouponId;
 
-  const selectEl = document.getElementById('checkout-coupon-select');
-  if (selectEl) {
-    const prevVal = selectedCouponId;
-    selectEl.innerHTML = `<option value="">不使用優待券（共 ${valid.length} 張可用）</option>` +
-      valid.map(c => {
-        const desc = c.type === 'discount' ? `折 $${c.value}` : `贈 ${c.value}`;
-        const minTxt = c.minSpend > 0 ? `｜滿$${c.minSpend}` : '';
-        const wkTxt = c.weekdayOnly ? `｜限平日` : '';
-        return `<option value="${c.id}">${c.title}（${desc}${minTxt}${wkTxt}）</option>`;
-      }).join('');
+  select.innerHTML = `<option value="">不使用優待券（共 ${valid.length} 張可用）</option>` +
+    valid.map(c => {
+      const desc = c.type === 'discount' ? `折 $${c.value}` : `贈 ${c.value}`;
+      const minTxt = c.minSpend > 0 ? `｜滿$${c.minSpend}` : '';
+      const wkTxt = c.weekdayOnly ? `｜限平日` : '';
+      return `<option value="${c.id}">${c.title}（${desc}${minTxt}${wkTxt}）</option>`;
+    }).join('');
 
-    if (valid.some(c => c.id === prevVal)) {
-      selectEl.value = prevVal;
-    } else {
-      selectedCouponId = '';
-      selectEl.value = '';
-    }
+  if (valid.some(c => c.id === prev)) {
+    select.value = prev;
+  } else {
+    selectedCouponId = '';
+    select.value = '';
   }
   renderCart();
 }
 
-function renderCouponsModalList() {
-  const listEl = document.getElementById('coupons-list');
-  if (!listEl) return;
-
-  const todayStr = new Date().toLocaleDateString('en-CA');
-  if (userCoupons.length === 0) {
-    listEl.innerHTML = '<div style="text-align:center; color:#999; padding:20px 0;">目前尚無優待券</div>';
+function renderCouponsModal() {
+  const list = document.getElementById('coupons-list');
+  if (!list) return;
+  const valid = getValidCoupons();
+  if (valid.length === 0) {
+    list.innerHTML = '<div style="text-align: center; color: #999; padding: 20px 0;">目前尚無可用優待券</div>';
     return;
   }
 
-  listEl.innerHTML = userCoupons.map(c => {
-    const isExpired = c.expiresAt && c.expiresAt < todayStr;
-    const statusText = c.isUsed ? '已使用' : (isExpired ? '已過期' : '可使用');
-    const opacity = (c.isUsed || isExpired) ? '0.5' : '1';
+  list.innerHTML = valid.map(c => {
     const desc = c.type === 'discount' ? `折抵現金 $${c.value}` : `免費兌換：${c.value}`;
     return `
-      <div style="background: white; border-left: 5px solid #e67e22; border-radius: 8px; padding: 12px; margin-bottom: 10px; opacity: ${opacity}; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-        <div style="display:flex; justify-content:space-between; font-weight:bold;">
-          <span>🎟️ ${c.title}</span>
-          <span style="color: ${c.isUsed || isExpired ? '#999' : '#28a745'};">${statusText}</span>
-        </div>
+      <div style="background: #fffdf5; border: 1px solid #ffe082; border-left: 5px solid #e67e22; padding: 12px; border-radius: 8px; margin-bottom: 10px;">
+        <div style="font-weight: bold; font-size: 1.05em; color: #333;">🎟️ ${c.title}</div>
         <div style="color: #d35400; font-weight: bold; margin: 4px 0;">${desc}</div>
-        <div style="font-size: 0.85em; color: #666;">低消：$${c.minSpend || 0}${c.weekdayOnly ? '（僅限平日）' : ''} ｜ 效期至：${c.expiresAt || '無限期'}</div>
+        <div style="font-size: 0.85em; color: #666;">低消：$${c.minSpend || 0}${c.weekdayOnly ? '（限平日）' : ''} ｜ 效期至：${c.expiresAt || '無限期'}</div>
       </div>
     `;
   }).join('');
 }
 
-document.getElementById('btn-my-coupons')?.addEventListener('click', () => {
-  renderCouponsModalList();
-  document.getElementById('coupons-modal')?.classList.remove('hidden');
-});
-document.getElementById('btn-close-coupons')?.addEventListener('click', () => {
-  document.getElementById('coupons-modal')?.classList.add('hidden');
+document.getElementById('cart-coupon-select')?.addEventListener('change', (e) => {
+  selectedCouponId = e.target.value;
+  renderCart();
 });
 
 // ==========================================
-// 6. 讀取門市菜單、分類頁籤與客製化加料
+// 6. 點餐模式三軌切換（網路預訂 / 現場內用 / 現場外帶）
 // ==========================================
+function applyOrderModeUI(mode) {
+  currentOrderMode = mode;
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.classList.remove('active-online', 'active-dinein', 'active-takeout');
+    if (btn.dataset.mode === mode) {
+      if (mode === 'online') btn.classList.add('active-online');
+      if (mode === 'onsite_dinein') btn.classList.add('active-dinein');
+      if (mode === 'onsite_takeout') btn.classList.add('active-takeout');
+    }
+  });
+
+  const onsiteNotice = document.getElementById('onsite-notice');
+  const slotSection = document.getElementById('slot-selection-section');
+
+  if (mode === 'online') {
+    onsiteNotice?.classList.add('hidden');
+    slotSection?.classList.remove('hidden');
+  } else {
+    onsiteNotice?.classList.remove('hidden');
+    slotSection?.classList.add('hidden');
+  }
+}
+
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => applyOrderModeUI(btn.dataset.mode));
+});
+
+// ==========================================
+// 7. 菜單讀取、分類頁籤與加購渲染
+// ==========================================
+function parseAddons(addonsStr) {
+  if (!addonsStr) return [];
+  return String(addonsStr).split(/[、,，]/).map(a => a.trim()).filter(Boolean);
+}
+
 function loadStoreMenu() {
-  if (!currentStoreId) return;
   if (unsubMenu) unsubMenu();
-
   const menuRef = collection(db, "branches", currentStoreId, "menu");
+
   unsubMenu = onSnapshot(menuRef, (snapshot) => {
     fullMenuData = [];
+    const categories = new Set();
+
     snapshot.forEach(docSnap => {
-      const item = docSnap.data();
+      const item = { id: docSnap.id, ...docSnap.data() };
       if (item.isAvailable !== false) {
-        fullMenuData.push({ id: docSnap.id, ...item });
+        fullMenuData.push(item);
+        categories.add(item.category || '未分類');
       }
     });
-    renderCategoryTabs();
-    renderCustomerMenu();
+
+    const catList = ['全部', ...Array.from(categories)];
+    if (!catList.includes(currentCategory)) currentCategory = '全部';
+    renderCategoryTabs(catList);
+    renderMenu();
   });
 }
 
-function renderCategoryTabs() {
+function renderCategoryTabs(cats) {
   const tabsContainer = document.getElementById('category-tabs');
   if (!tabsContainer) return;
-
-  const categories = ['ALL', ...new Set(fullMenuData.map(i => i.category || '其他'))];
-  if (!categories.includes(currentCategory)) currentCategory = 'ALL';
-
-  tabsContainer.innerHTML = categories.map(cat => {
-    const label = cat === 'ALL' ? '全部餐點' : cat;
-    const activeClass = cat === currentCategory ? 'active' : '';
-    return `<button class="cat-tab ${activeClass}" data-cat="${cat}">${label}</button>`;
-  }).join('');
+  tabsContainer.innerHTML = '';
+  cats.forEach(c => {
+    const btn = document.createElement('button');
+    btn.className = `tab-btn ${c === currentCategory ? 'active' : ''}`;
+    btn.innerText = c;
+    btn.addEventListener('click', () => {
+      currentCategory = c;
+      renderCategoryTabs(cats);
+      renderMenu();
+    });
+    tabsContainer.appendChild(btn);
+  });
 }
 
-document.getElementById('category-tabs')?.addEventListener('click', (e) => {
-  const btn = e.target.closest('.cat-tab');
-  if (!btn) return;
-  currentCategory = btn.dataset.cat;
-  renderCategoryTabs();
-  renderCustomerMenu();
-});
-
-function renderCustomerMenu() {
-  const listEl = document.getElementById('customer-menu-list');
-  if (!listEl) return;
-
-  const filtered = currentCategory === 'ALL'
+function renderMenu() {
+  const list = document.getElementById('customer-menu-list');
+  if (!list) return;
+  list.innerHTML = '';
+  const filtered = currentCategory === '全部'
     ? fullMenuData
-    : fullMenuData.filter(i => (i.category || '其他') === currentCategory);
+    : fullMenuData.filter(i => (i.category || '未分類') === currentCategory);
 
   if (filtered.length === 0) {
-    listEl.innerHTML = '<p style="text-align:center; color:#999; padding:20px 0;">此分類目前無供應餐點</p>';
+    list.innerHTML = '<div style="text-align: center; color: #999; padding: 20px 0;">此分類目前無供應餐點</div>';
     return;
   }
 
-  const grouped = {};
   filtered.forEach(item => {
-    const cat = item.category || '其他';
-    if (!grouped[cat]) grouped[cat] = [];
-    grouped[cat].push(item);
+    const addonOptions = parseAddons(item.addons);
+    const addonPrice = item.addons_price || 0;
+    let addonsHtml = '';
+
+    if (addonOptions.length > 0) {
+      addonsHtml = `<div class="addons-box">`;
+      addonOptions.forEach((opt, idx) => {
+        const checkboxId = `addon_${item.id}_${idx}`;
+        addonsHtml += `
+          <label class="addon-label" for="${checkboxId}">
+            <input type="checkbox" id="${checkboxId}" value="${opt}" data-price="${addonPrice}">
+            ${opt}${addonPrice > 0 ? ` (+$${addonPrice})` : ''}
+          </label>`;
+      });
+      addonsHtml += `</div>`;
+    }
+
+    const isVeg = item.tags && String(item.tags).includes('素食');
+    const tagHtml = item.tags ? `<span class="tag ${isVeg ? 'tag-vegetarian' : ''}">${item.tags}</span>` : '';
+    const catBadge = `<span style="background:#e8daef; color:#732d91; padding:2px 6px; border-radius:4px; font-size:0.78em;">${item.category || '未分類'}</span>`;
+
+    const div = document.createElement('div');
+    div.className = 'menu-item-card';
+    div.innerHTML = `
+      <div class="item-header">${catBadge}<span class="item-name">${item.name}</span>${tagHtml}</div>
+      ${item.default_notes ? `<div class="item-notes">${item.default_notes}</div>` : ''}
+      ${addonsHtml}
+      <div class="action-area">
+        <span class="price-text">$${item.price}</span>
+        <button class="btn-add" data-item-id="${item.id}">加入</button>
+      </div>
+    `;
+    list.appendChild(div);
   });
-
-  let html = '';
-  for (const [cat, items] of Object.entries(grouped)) {
-    html += `<div class="category-title">${cat}</div>`;
-    items.forEach(item => {
-      const tagsHtml = (item.tags || '').split(/[,，]/).map(t => t.trim()).filter(Boolean)
-        .map(t => `<span style="background:${t.includes('素') ? '#28a745' : '#e74c3c'}; color:white; font-size:0.75em; padding:2px 6px; border-radius:4px; margin-left:6px;">${t}</span>`)
-        .join('');
-
-      const noteHtml = item.default_notes
-        ? `<div style="font-size:0.82em; color:#777; margin-top:3px;">📝 ${item.default_notes}</div>`
-        : '';
-
-      const addonsList = (item.addons || '').split(/[,，]/).map(a => a.trim()).filter(Boolean);
-      const addonUnitPrice = parseInt(item.addons_price, 10) || 0;
-      let addonsHtml = '';
-      if (addonsList.length > 0) {
-        addonsHtml = `<div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:8px; font-size:0.85em;">` +
-          addonsList.map(addon => `
-            <label style="background:#f8f9fa; border:1px solid #ddd; padding:3px 8px; border-radius:4px; cursor:pointer;">
-              <input type="checkbox" class="addon-chk-${item.id}" value="${addon}" data-price="${addonUnitPrice}"> +${addon}${addonUnitPrice > 0 ? `(+$${addonUnitPrice})` : ''}
-            </label>
-          `).join('') + `</div>`;
-      }
-
-      html += `
-        <div class="menu-item" style="flex-direction: column; align-items: stretch;">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <div>
-              <strong>${item.name}</strong>${tagsHtml}
-              <div style="color:#d35400; font-weight:bold; margin-top:2px;">$${item.price}</div>
-              ${noteHtml}
-            </div>
-            <button class="btn-add btn-add-to-cart" data-item-id="${item.id}">+ 加入</button>
-          </div>
-          ${addonsHtml}
-        </div>
-      `;
-    });
-  }
-
-  listEl.innerHTML = html;
 }
 
-document.getElementById('customer-menu-list')?.addEventListener('click', (e) => {
-  const btn = e.target.closest('.btn-add-to-cart');
-  if (!btn) return;
+// ==========================================
+// 8. 浮動購物車與優惠券試算（對應 #floating-cart-btn 與 #cart-badge）
+// ==========================================
+function addToCart(itemId) {
+  if (currentUserProfile?.isBlacklisted) {
+    return alert("抱歉，您的帳號目前已被限制使用線上點餐功能，請直接至門市現場點餐。");
+  }
 
-  const itemId = btn.dataset.itemId;
   const item = fullMenuData.find(i => i.id === itemId);
   if (!item) return;
 
-  const checkedAddons = [...document.querySelectorAll(`.addon-chk-${itemId}:checked`)];
-  const addonNames = checkedAddons.map(chk => chk.value);
-  const addonExtra = checkedAddons.reduce((sum, chk) => sum + (parseInt(chk.dataset.price, 10) || 0), 0);
+  let finalPrice = item.price;
+  const selectedAddons = [];
+  const addonOptions = parseAddons(item.addons);
 
-  const addonsText = addonNames.join('、');
-  const unitPrice = item.price + addonExtra;
-  const cartKey = `${item.id}__${addonsText}`;
+  addonOptions.forEach((_, idx) => {
+    const checkbox = document.getElementById(`addon_${item.id}_${idx}`);
+    if (checkbox && checkbox.checked) {
+      selectedAddons.push(checkbox.value);
+      finalPrice += parseInt(checkbox.dataset.price, 10) || 0;
+      checkbox.checked = false;
+    }
+  });
 
-  const existing = cart.find(c => c.cartKey === cartKey);
+  const addonsText = selectedAddons.join('、');
+  const cartKey = `${item.id}-${addonsText}`;
+  const existing = cart.find(i => i.cartKey === cartKey);
+
   if (existing) {
     existing.qty += 1;
   } else {
@@ -707,260 +626,416 @@ document.getElementById('customer-menu-list')?.addEventListener('click', (e) => 
       id: item.id,
       category: item.category || '未分類',
       name: item.name,
-      basePrice: item.price,
-      unitPrice,
       addonsText,
+      price: finalPrice,
       qty: 1
     });
   }
-
-  checkedAddons.forEach(chk => { chk.checked = false; });
   renderCart();
-});
+}
 
-// ==========================================
-// 7. 浮動購物車與優惠券試算
-// ==========================================
-function calculateCartSummary() {
-  const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
-  let discountAmount = 0;
+function updateQty(idx, delta) {
+  if (!cart[idx]) return;
+  cart[idx].qty += delta;
+  if (cart[idx].qty <= 0) cart.splice(idx, 1);
+  renderCart();
+}
+
+function getCartPricing() {
+  const subtotal = cart.reduce((sum, i) => sum + i.price * i.qty, 0);
+  let discount = 0;
   let appliedCoupon = null;
 
   if (selectedCouponId) {
-    const coupon = getValidCoupons().find(c => c.id === selectedCouponId);
-    if (coupon && subtotal >= (coupon.minSpend || 0)) {
-      appliedCoupon = coupon;
-      if (coupon.type === 'discount') {
-        discountAmount = Math.min(subtotal, parseInt(coupon.value, 10) || 0);
+    const c = getValidCoupons().find(item => item.id === selectedCouponId);
+    if (c && subtotal >= (c.minSpend || 0)) {
+      appliedCoupon = c;
+      if (c.type === 'discount') {
+        discount = Math.min(subtotal, parseInt(c.value, 10) || 0);
       }
     }
   }
 
   return {
     subtotal,
-    discountAmount,
-    finalTotal: Math.max(0, subtotal - discountAmount),
+    discount,
+    finalTotal: Math.max(0, subtotal - discount),
     appliedCoupon
   };
 }
 
 function renderCart() {
   const totalQty = cart.reduce((sum, i) => sum + i.qty, 0);
-  const { subtotal, discountAmount, finalTotal, appliedCoupon } = calculateCartSummary();
+  const floatBtn = document.getElementById('floating-cart-btn');
+  const badgeEl = document.getElementById('cart-badge');
+  if (badgeEl) badgeEl.innerText = totalQty;
 
-  const floatCountEl = document.getElementById('float-cart-count') || document.getElementById('cart-count');
-  const floatTotalEl = document.getElementById('float-cart-total');
-  if (floatCountEl) floatCountEl.innerText = totalQty;
-  if (floatTotalEl) floatTotalEl.innerText = `$${finalTotal}`;
-
-  const cartItemsEl = document.getElementById('cart-items');
-  if (cartItemsEl) {
-    if (cart.length === 0) {
-      cartItemsEl.innerHTML = '<div style="text-align:center; color:#999; padding:15px 0;">(購物車目前是空的)</div>';
-    } else {
-      cartItemsEl.innerHTML = cart.map((item, idx) => {
-        const catBadge = `<span style="background:#e8daef; color:#732d91; padding:2px 6px; border-radius:4px; font-size:0.8em; margin-right:6px;">[${item.category}]</span>`;
-        const addonsLine = item.addonsText ? `<div style="font-size:0.85em; color:#732d91;">+${item.addonsText}</div>` : '';
-        return `
-          <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #eee;">
-            <div>
-              <div>${catBadge}<strong>${item.name}</strong></div>
-              ${addonsLine}
-              <div style="color:#d35400; font-size:0.9em;">$${item.unitPrice} x ${item.qty} = $${item.unitPrice * item.qty}</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <button class="btn-cart-qty" data-idx="${idx}" data-delta="-1" style="width:28px; height:28px; padding:0; background:#6c757d;">-</button>
-              <span style="min-width:20px; text-align:center; font-weight:bold;">${item.qty}</span>
-              <button class="btn-cart-qty" data-idx="${idx}" data-delta="1" style="width:28px; height:28px; padding:0; background:#28a745;">+</button>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
+  if (floatBtn) {
+    if (totalQty > 0) floatBtn.classList.remove('hidden');
+    else floatBtn.classList.add('hidden');
   }
 
-  const cartTotalEl = document.getElementById('cart-total');
-  if (cartTotalEl) {
-    if (appliedCoupon) {
-      const bonusText = appliedCoupon.type === 'discount'
-        ? `（原價 $${subtotal}，已折 -$${discountAmount}）`
-        : `（🎁 附贈：${appliedCoupon.value}）`;
-      cartTotalEl.innerHTML = `$${finalTotal} <small style="font-size:0.75em; color:#28a745; display:block;">${bonusText}</small>`;
-    } else {
-      cartTotalEl.innerText = `$${finalTotal}`;
-    }
+  const list = document.getElementById('cart-items');
+  if (!list) return;
+  const { subtotal, discount, finalTotal, appliedCoupon } = getCartPricing();
+
+  document.getElementById('cart-subtotal').innerText = `$${subtotal}`;
+  const discountRow = document.getElementById('cart-discount-row');
+  if (discount > 0) {
+    discountRow.classList.remove('hidden');
+    document.getElementById('cart-discount').innerText = `-$${discount}`;
+  } else {
+    discountRow.classList.add('hidden');
   }
 
-  const checkoutBtn = document.getElementById('btn-checkout');
-  if (checkoutBtn) checkoutBtn.disabled = cart.length === 0;
+  if (appliedCoupon && appliedCoupon.type === 'item') {
+    document.getElementById('cart-total').innerHTML = `$${finalTotal} <small style="font-size:0.72em; color:#28a745; display:block;">🎁 附贈：${appliedCoupon.value}</small>`;
+  } else {
+    document.getElementById('cart-total').innerText = `$${finalTotal}`;
+  }
+
+  if (cart.length === 0) {
+    list.innerHTML = '<div style="color:#999; text-align:center; padding:10px 0;">(購物車目前是空的)</div>';
+    document.getElementById('btn-checkout').disabled = true;
+    return;
+  }
+
+  list.innerHTML = cart.map((item, idx) => {
+    const addonsHtml = item.addonsText ? `<div style="color: #732d91; font-size: 0.85em; margin-top: 2px;">加購：${item.addonsText}</div>` : '';
+    return `
+      <div class="cart-row">
+        <div>
+          <span style="background:#e8daef; color:#732d91; padding:2px 6px; border-radius:4px; font-size:0.8em; margin-right:4px;">${item.category || '未分類'}</span>
+          <strong style="font-size: 1.05em;">${item.name}</strong>
+          ${addonsHtml}
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <button class="qty-btn btn-qty-change" data-idx="${idx}" data-delta="-1">-</button>
+          <span style="font-weight:bold; min-width: 18px; text-align: center;">${item.qty}</span>
+          <button class="qty-btn btn-qty-change" data-idx="${idx}" data-delta="1">+</button>
+          <strong style="margin-left: 8px; color:#e74c3c; min-width: 45px; text-align: right;">$${item.price * item.qty}</strong>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('btn-checkout').disabled = cart.length === 0 || currentUserProfile?.isBlacklisted === true;
 }
+
+document.getElementById('customer-menu-list')?.addEventListener('click', (e) => {
+  const addBtn = e.target.closest('.btn-add');
+  if (addBtn?.dataset.itemId) addToCart(addBtn.dataset.itemId);
+});
 
 document.getElementById('cart-items')?.addEventListener('click', (e) => {
-  const btn = e.target.closest('.btn-cart-qty');
-  if (!btn) return;
-  const idx = parseInt(btn.dataset.idx, 10);
-  const delta = parseInt(btn.dataset.delta, 10);
-  if (!cart[idx]) return;
-
-  cart[idx].qty += delta;
-  if (cart[idx].qty <= 0) cart.splice(idx, 1);
-  renderCart();
-});
-
-document.getElementById('checkout-coupon-select')?.addEventListener('change', (e) => {
-  selectedCouponId = e.target.value;
-  renderCart();
-});
-
-document.getElementById('btn-open-cart')?.addEventListener('click', () => {
-  renderCart();
-  document.getElementById('cart-modal')?.classList.remove('hidden');
-});
-document.getElementById('btn-close-cart')?.addEventListener('click', () => {
-  document.getElementById('cart-modal')?.classList.add('hidden');
+  const qtyBtn = e.target.closest('.btn-qty-change');
+  if (qtyBtn) updateQty(parseInt(qtyBtn.dataset.idx, 10), parseInt(qtyBtn.dataset.delta, 10));
 });
 
 // ==========================================
-// 8. 10 天預訂日期與防超賣時段監聽
+// 9. 10 天內預訂日期、假日鎖當日與時間平均產能計算
 // ==========================================
-function initDateSelector() {
-  const dateSelect = document.getElementById('pickup-date-select');
-  const timeWrap = document.getElementById('pickup-time-wrapper');
-
-  if (isOnsiteMode) {
-    if (timeWrap) timeWrap.classList.add('hidden');
-    return;
-  }
-
-  if (!dateSelect) return;
-  const options = [];
-  const weekNames = ['日', '一', '二', '三', '四', '五', '六'];
-  for (let i = 0; i < 10; i++) {
-    const d = new Date();
-    d.setDate(d.getDate() + i);
-    const dateStr = d.toLocaleDateString('en-CA');
-    const label = i === 0 ? `今日 (${dateStr} 週${weekNames[d.getDay()]})` : `${dateStr} (週${weekNames[d.getDay()]})`;
-    options.push(`<option value="${dateStr}">${label}</option>`);
-  }
-  dateSelect.innerHTML = options.join('');
-  dateSelect.addEventListener('change', () => listenToTimeSlots());
+function getEffectiveMode(dateStr, daySetting) {
+  if (daySetting?.mode) return daySetting.mode;
+  const dObj = new Date(`${dateStr}T00:00:00`);
+  return (dObj.getDay() === 0 || dObj.getDay() === 6) ? 'holiday' : 'weekday';
 }
 
-function listenToTimeSlots() {
-  if (!currentStoreId || isOnsiteMode) return;
+function calculateEffectiveRemaining(selectedDate, time, maxQuota, usedQuota, settingsObj) {
+  if (maxQuota <= 0) return { remaining: 0, reason: 'closed' };
 
-  const dateSelect = document.getElementById('pickup-date-select');
-  const selectedDate = dateSelect?.value || new Date().toLocaleDateString('en-CA');
-  const ym = selectedDate.slice(0, 7);
-
-  if (unsubBaseSlots) unsubBaseSlots();
-  unsubBaseSlots = onSnapshot(doc(db, "branches", currentStoreId, "settings", "timeslots"), (snap) => {
-    baseSlotsData = snap.exists() ? snap.data() : { weekday: {}, holiday: {} };
-    renderTimeSlotOptions();
-  });
-
-  if (unsubCalendar) unsubCalendar();
-  unsubCalendar = onSnapshot(doc(db, "branches", currentStoreId, "calendar", ym), (snap) => {
-    monthCalendarData = snap.exists() ? snap.data() : {};
-    renderTimeSlotOptions();
-  });
-
-  if (unsubDailySlots) unsubDailySlots();
-  unsubDailySlots = onSnapshot(doc(db, "branches", currentStoreId, "daily_slots", selectedDate), (snap) => {
-    dailyUsedData = snap.exists() ? snap.data() : {};
-    renderTimeSlotOptions();
-  });
-}
-
-function renderTimeSlotOptions() {
-  const timeSelect = document.getElementById('pickup-time-select');
-  const dateSelect = document.getElementById('pickup-date-select');
-  if (!timeSelect) return;
-
-  const selectedDate = dateSelect?.value || new Date().toLocaleDateString('en-CA');
-  const dayConfig = monthCalendarData[selectedDate] || {};
-
-  if (dayConfig.status === 'closed') {
-    timeSelect.innerHTML = '<option value="">⛔ 本日店休，不開放預訂</option>';
-    return;
-  }
-
-  const dObj = new Date(`${selectedDate}T00:00:00`);
-  const isWeekend = dObj.getDay() === 0 || dObj.getDay() === 6;
-  const mode = dayConfig.mode || (isWeekend ? 'holiday' : 'weekday');
-  const slotQuotaMap = baseSlotsData[mode] || {};
-
-  const slots = Object.keys(slotQuotaMap).sort();
-  if (slots.length === 0) {
-    const fallbackSlots = ['06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00'];
-    timeSelect.innerHTML = fallbackSlots.map(t => `<option value="${t}">${t}（可預訂）</option>`).join('');
-    return;
-  }
+  let remaining = maxQuota - usedQuota;
+  if (remaining <= 0) return { remaining: 0, reason: 'full' };
 
   const now = new Date();
   const todayStr = now.toLocaleDateString('en-CA');
-  const nowHHMM = now.toTimeString().slice(0, 5);
+  if (selectedDate !== todayStr) return { remaining, reason: 'ok' };
 
-  const validOptions = [];
-  slots.forEach(t => {
-    if (selectedDate === todayStr && t <= nowHHMM) return;
-    const maxQ = dayConfig.slotQuota !== undefined ? dayConfig.slotQuota : (slotQuotaMap[t] ?? 5);
-    const usedQ = dailyUsedData[t] || 0;
-    const remain = maxQ - usedQ;
-    if (remain > 0) {
-      validOptions.push(`<option value="${t}">${t}（剩餘 ${remain} 名額）</option>`);
-    } else {
-      validOptions.push(`<option value="${t}" disabled>${t}（已額滿）</option>`);
+  const [hour, minute] = time.split(':').map(Number);
+  const slotTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0, 0);
+  const diffMins = (slotTime.getTime() - now.getTime()) / (1000 * 60);
+
+  const minPrep = settingsObj?.minPrepMinutes !== undefined ? settingsObj.minPrepMinutes : 5;
+  if (diffMins < minPrep) return { remaining: 0, reason: 'cutoff' };
+
+  const enableProrate = settingsObj?.prorateCapacity !== false;
+  if (enableProrate && diffMins < 30) {
+    const timeAllowed = Math.floor(maxQuota * (diffMins / 30));
+    remaining = Math.min(remaining, timeAllowed);
+    if (remaining <= 0) return { remaining: 0, reason: 'cutoff' };
+  }
+
+  return { remaining, reason: 'ok' };
+}
+
+async function loadCalendarSettingsFor10Days() {
+  if (!currentStoreId) return;
+  const today = new Date();
+  const todayStr = today.toLocaleDateString('en-CA');
+  const datesToGenerate = [];
+  const monthsToFetch = new Set();
+
+  for (let i = 0; i < 10; i++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const dateStr = d.toLocaleDateString('en-CA');
+    datesToGenerate.push(dateStr);
+    monthsToFetch.add(dateStr.substring(0, 7));
+  }
+
+  try {
+    const baseSnap = await getDoc(doc(db, "branches", currentStoreId, "settings", "timeslots"));
+    if (baseSnap.exists()) baseSlotsSettings = baseSnap.data();
+  } catch (err) {
+    console.error("讀取時段設定失敗", err);
+  }
+
+  calendarSettings10Days = {};
+  for (const yearMonth of monthsToFetch) {
+    try {
+      const calSnap = await getDoc(doc(db, "branches", currentStoreId, "calendar", yearMonth));
+      if (calSnap.exists()) Object.assign(calendarSettings10Days, calSnap.data());
+    } catch (err) {
+      console.error("讀取行事曆失敗", err);
     }
+  }
+
+  const dateSelect = document.getElementById('pickup-date-select');
+  if (!dateSelect) return;
+
+  dateSelect.innerHTML = '';
+  const weekdaysCh = ['日', '一', '二', '三', '四', '五', '六'];
+  const holidayPreorderOnly = baseSlotsSettings.holidayPreorderOnly !== false;
+  let hasSelectedFirstValid = false;
+
+  datesToGenerate.forEach(dateStr => {
+    const dObj = new Date(`${dateStr}T00:00:00`);
+    const dayData = calendarSettings10Days[dateStr] || { isOpen: true, mode: getEffectiveMode(dateStr, null) };
+    const mode = getEffectiveMode(dateStr, dayData);
+
+    const opt = document.createElement('option');
+    opt.value = dateStr;
+    const displayDate = `${dObj.getMonth() + 1}/${dObj.getDate()} (${weekdaysCh[dObj.getDay()]})`;
+
+    if (dayData.isOpen === false) {
+      opt.disabled = true;
+      opt.innerText = `${displayDate} - (店休)`;
+    } else if (dateStr === todayStr && mode === 'holiday' && holidayPreorderOnly) {
+      opt.disabled = true;
+      opt.innerText = `${displayDate} - (假日僅限提前預訂)`;
+    } else {
+      opt.innerText = displayDate;
+      if (!hasSelectedFirstValid) {
+        opt.selected = true;
+        hasSelectedFirstValid = true;
+      }
+    }
+    dateSelect.appendChild(opt);
   });
 
-  timeSelect.innerHTML = validOptions.length > 0
-    ? validOptions.join('')
-    : '<option value="">今日已無可預訂時段</option>';
+  if (hasSelectedFirstValid) {
+    listenToTimeSlots(dateSelect.value);
+  } else {
+    document.getElementById('pickup-time-select').innerHTML = '<option value="">目前無可預訂日期</option>';
+  }
+}
+
+document.getElementById('pickup-date-select')?.addEventListener('change', (e) => {
+  listenToTimeSlots(e.target.value);
+});
+
+function listenToTimeSlots(selectedDate) {
+  if (!selectedDate || !currentStoreId) return;
+
+  const baseSlotRef = doc(db, "branches", currentStoreId, "settings", "timeslots");
+  const dailySlotRef = doc(db, "branches", currentStoreId, "daily_slots", selectedDate);
+
+  if (unsubBaseSlots) unsubBaseSlots();
+  if (unsubDailySlots) unsubDailySlots();
+
+  dailySlotsUsage = {};
+
+  unsubBaseSlots = onSnapshot(baseSlotRef, (snap) => {
+    baseSlotsSettings = snap.exists() ? snap.data() : { weekday: {}, holiday: {} };
+    renderTimeSlotDropdown(selectedDate);
+  });
+
+  unsubDailySlots = onSnapshot(dailySlotRef, (snap) => {
+    dailySlotsUsage = snap.exists() ? snap.data() : {};
+    renderTimeSlotDropdown(selectedDate);
+  });
+}
+
+function renderTimeSlotDropdown(selectedDate) {
+  const select = document.getElementById('pickup-time-select');
+  const hintEl = document.getElementById('slot-status-hint');
+  if (!select || !selectedDate) return;
+
+  const currentSelection = select.value;
+  select.innerHTML = '<option value="">-- 請選擇取餐時段 --</option>';
+  if (hintEl) hintEl.innerText = '';
+
+  const dayData = calendarSettings10Days[selectedDate] || null;
+  const mode = getEffectiveMode(selectedDate, dayData);
+  let availableCount = 0;
+
+  timeSlotsList.forEach(time => {
+    const maxQuota = baseSlotsSettings[mode]?.[time] !== undefined ? baseSlotsSettings[mode][time] : 5;
+    if (maxQuota === 0) return;
+
+    const usedQuota = dailySlotsUsage[time] || 0;
+    const { remaining, reason } = calculateEffectiveRemaining(
+      selectedDate, time, maxQuota, usedQuota, baseSlotsSettings
+    );
+
+    if (reason === 'cutoff' || reason === 'closed') return;
+
+    const opt = document.createElement('option');
+    opt.value = time;
+    if (remaining <= 0) {
+      opt.disabled = true;
+      opt.innerText = `${time} (已額滿)`;
+    } else {
+      opt.innerText = `${time} (剩 ${remaining} 份)`;
+      availableCount++;
+    }
+    select.appendChild(opt);
+  });
+
+  if (availableCount === 0 && select.options.length === 1) {
+    select.innerHTML = '<option value="">當日已無可預訂時段，請改選其他日期</option>';
+    if (hintEl) hintEl.innerText = '⚠️ 當日已無可預訂時段，請改選其他日期或使用現場點餐。';
+    return;
+  }
+
+  if (currentSelection) {
+    const optionExists = Array.from(select.options).find(o => o.value === currentSelection && !o.disabled);
+    if (optionExists) select.value = currentSelection;
+  }
 }
 
 // ==========================================
-// 9. 送出訂單（現場直出 & 預約防超賣 Transaction）
+// 10. 送出訂單（三軌分流：網路預訂防超賣 / 現場內用・現場外帶先至櫃檯結帳）
 // ==========================================
 document.getElementById('btn-checkout')?.addEventListener('click', async () => {
-  if (cart.length === 0) return alert("購物車是空的！");
-  if (!activeMemberId || !userProfile.phone) {
-    document.getElementById('phone-modal')?.classList.remove('hidden');
-    return alert("請先綁定手機號碼再結帳！");
+  if (currentUserProfile?.isBlacklisted) {
+    return alert("抱歉，您的帳號目前已被限制使用線上點餐功能。");
   }
+  if (!activeLineUserId) return;
 
-  const { subtotal, discountAmount, finalTotal, appliedCoupon } = calculateCartSummary();
-
-  const targetDateStr = isOnsiteMode
-    ? new Date().toLocaleDateString('en-CA')
-    : (document.getElementById('pickup-date-select')?.value || new Date().toLocaleDateString('en-CA'));
-  const targetDay = new Date(`${targetDateStr}T00:00:00`).getDay();
-  if (appliedCoupon?.weekdayOnly && (targetDay === 0 || targetDay === 6)) {
-    return alert(`優待券「${appliedCoupon.title}」僅限平日（週一至週五）使用！`);
-  }
+  const { subtotal, discount, finalTotal, appliedCoupon } = getCartPricing();
+  const couponPayload = appliedCoupon ? {
+    id: appliedCoupon.id,
+    title: appliedCoupon.title,
+    type: appliedCoupon.type,
+    value: appliedCoupon.value,
+    discountAmount: discount
+  } : null;
 
   const btn = document.getElementById('btn-checkout');
   btn.disabled = true;
   btn.innerText = "訂單送出中...";
 
   try {
-    const couponPayload = appliedCoupon ? {
-      id: appliedCoupon.id,
-      title: appliedCoupon.title,
-      type: appliedCoupon.type,
-      value: appliedCoupon.value,
-      discountAmount
-    } : null;
+    // 路徑 A：現場內用 / 現場外帶（不佔預約名額，狀態 unpaid，需先至櫃檯結帳才進廚房）
+    if (currentOrderMode === 'onsite_dinein' || currentOrderMode === 'onsite_takeout') {
+      const now = new Date();
+      const todayStr = now.toLocaleDateString('en-CA');
+      const nowTime = now.toTimeString().slice(0, 5);
 
-    if (isOnsiteMode) {
-      const nowTime = new Date().toTimeString().slice(0, 5);
+      if (appliedCoupon?.weekdayOnly && (now.getDay() === 0 || now.getDay() === 6)) {
+        btn.disabled = false;
+        btn.innerText = "確認送出訂單";
+        return alert(`優待券「${appliedCoupon.title}」僅限平日（週一至週五）使用！`);
+      }
+
       await addDoc(collection(db, "orders"), {
         storeId: currentStoreId,
-        uid: activeMemberId,
-        customerName: userProfile.name,
-        phone: userProfile.phone,
-        source: "onsite",
-        pickupTime: `${targetDateStr} ${nowTime}`,
+        uid: activeLineUserId,
+        source: currentOrderMode,
+        customerName: currentUserProfile.name || 'LINE 顧客',
+        phone: currentUserProfile.phone || '',
+        pickupTime: `${todayStr} ${nowTime}`,
+        items: cart,
+        subtotalAmount: subtotal,
+        totalAmount: finalTotal,
+        couponUsed: couponPayload,
+        status: "unpaid",
+        isPaid: false,
+        createdAt: serverTimestamp()
+      });
+
+      const phoneSuffix = (currentUserProfile.phone || '').slice(-3) || '---';
+      document.getElementById('unpaid-phone-suffix').innerText = phoneSuffix;
+      document.getElementById('unpaid-amount').innerText = `$${finalTotal}`;
+      document.getElementById('unpaid-overlay').classList.remove('hidden');
+
+      cart = [];
+      selectedCouponId = '';
+      renderCart();
+      document.getElementById('cart-modal').classList.add('hidden');
+      return;
+    }
+
+    // 路徑 B：網路預訂（防超賣 Transaction）
+    const selectedDate = document.getElementById('pickup-date-select').value;
+    const time = document.getElementById('pickup-time-select').value;
+    if (!selectedDate || !time) {
+      btn.disabled = false;
+      btn.innerText = "確認送出訂單";
+      return alert("請完整選擇取餐日期與時段！");
+    }
+
+    const targetDay = new Date(`${selectedDate}T00:00:00`).getDay();
+    if (appliedCoupon?.weekdayOnly && (targetDay === 0 || targetDay === 6)) {
+      btn.disabled = false;
+      btn.innerText = "確認送出訂單";
+      return alert(`優待券「${appliedCoupon.title}」僅限平日（週一至週五）使用！`);
+    }
+
+    const todayStr = new Date().toLocaleDateString('en-CA');
+    const yearMonth = selectedDate.substring(0, 7);
+    const baseSlotRef = doc(db, "branches", currentStoreId, "settings", "timeslots");
+    const dailySlotRef = doc(db, "branches", currentStoreId, "daily_slots", selectedDate);
+    const calendarRef = doc(db, "branches", currentStoreId, "calendar", yearMonth);
+    const newOrderRef = doc(collection(db, "orders"));
+
+    await runTransaction(db, async (transaction) => {
+      const baseSnap = await transaction.get(baseSlotRef);
+      const dailySnap = await transaction.get(dailySlotRef);
+      const calSnap = await transaction.get(calendarRef);
+
+      const monthData = calSnap.exists() ? calSnap.data() : {};
+      const daySetting = monthData[selectedDate] || null;
+      if (daySetting && daySetting.isOpen === false) throw "STORE_CLOSED";
+
+      const baseData = baseSnap.exists() ? baseSnap.data() : { weekday: {}, holiday: {} };
+      const mode = getEffectiveMode(selectedDate, daySetting);
+
+      const holidayPreorderOnly = baseData.holidayPreorderOnly !== false;
+      if (selectedDate === todayStr && mode === 'holiday' && holidayPreorderOnly) {
+        throw "HOLIDAY_PREORDER_ONLY";
+      }
+
+      const maxQuota = baseData[mode]?.[time] !== undefined ? baseData[mode][time] : 5;
+      const dailyData = dailySnap.exists() ? dailySnap.data() : {};
+      const usedQuota = dailyData[time] || 0;
+
+      const { remaining, reason } = calculateEffectiveRemaining(
+        selectedDate, time, maxQuota, usedQuota, baseData
+      );
+      if (reason === 'cutoff') throw "SLOT_CUTOFF";
+      if (remaining <= 0) throw "QUOTA_FULL";
+
+      dailyData[time] = usedQuota + 1;
+      transaction.set(dailySlotRef, dailyData, { merge: true });
+
+      transaction.set(newOrderRef, {
+        storeId: currentStoreId,
+        uid: activeLineUserId,
+        source: "online",
+        customerName: currentUserProfile.name || 'LINE 顧客',
+        phone: currentUserProfile.phone || '',
+        pickupTime: `${selectedDate} ${time}`,
         items: cart,
         subtotalAmount: subtotal,
         totalAmount: finalTotal,
@@ -970,239 +1045,180 @@ document.getElementById('btn-checkout')?.addEventListener('click', async () => {
       });
 
       if (appliedCoupon) {
-        await updateDoc(doc(db, "users", activeMemberId, "coupons", appliedCoupon.id), {
-          isUsed: true,
-          usedAt: serverTimestamp()
-        });
+        const cRef = doc(db, "users", activeLineUserId, "coupons", appliedCoupon.id);
+        transaction.update(cRef, { isUsed: true, usedAt: serverTimestamp() });
       }
+    });
 
-      alert("🎉 現場訂單已送出！請稍候叫號取餐。");
-    } else {
-      const time = document.getElementById('pickup-time-select')?.value;
-      if (!time) {
-        btn.disabled = false;
-        btn.innerText = "確認結帳";
-        return alert("請選擇可預訂的取餐時段！");
-      }
-
-      const baseSlotRef = doc(db, "branches", currentStoreId, "settings", "timeslots");
-      const calRef = doc(db, "branches", currentStoreId, "calendar", targetDateStr.slice(0, 7));
-      const dailySlotRef = doc(db, "branches", currentStoreId, "daily_slots", targetDateStr);
-      const newOrderRef = doc(collection(db, "orders"));
-
-      await runTransaction(db, async (transaction) => {
-        const baseSnap = await transaction.get(baseSlotRef);
-        const calSnap = await transaction.get(calRef);
-        const dailySnap = await transaction.get(dailySlotRef);
-
-        const calData = calSnap.exists() ? (calSnap.data()[targetDateStr] || {}) : {};
-        if (calData.status === 'closed') throw "STORE_CLOSED";
-
-        const baseData = baseSnap.exists() ? baseSnap.data() : { weekday: {}, holiday: {} };
-        const isWeekend = targetDay === 0 || targetDay === 6;
-        const mode = calData.mode || (isWeekend ? 'holiday' : 'weekday');
-        const maxQuota = calData.slotQuota !== undefined
-          ? calData.slotQuota
-          : (baseData[mode]?.[time] !== undefined ? baseData[mode][time] : 5);
-
-        const dailyData = dailySnap.exists() ? dailySnap.data() : {};
-        const usedQuota = dailyData[time] || 0;
-
-        if (usedQuota >= maxQuota) throw "QUOTA_FULL";
-
-        dailyData[time] = usedQuota + 1;
-        transaction.set(dailySlotRef, dailyData, { merge: true });
-
-        transaction.set(newOrderRef, {
-          storeId: currentStoreId,
-          uid: activeMemberId,
-          customerName: userProfile.name,
-          phone: userProfile.phone,
-          source: "online",
-          pickupTime: `${targetDateStr} ${time}`,
-          items: cart,
-          subtotalAmount: subtotal,
-          totalAmount: finalTotal,
-          couponUsed: couponPayload,
-          status: "pending",
-          createdAt: serverTimestamp()
-        });
-
-        if (appliedCoupon) {
-          const couponRef = doc(db, "users", activeMemberId, "coupons", appliedCoupon.id);
-          transaction.update(couponRef, { isUsed: true, usedAt: serverTimestamp() });
-        }
-      });
-
-      alert(`🎉 訂單已成功送出！請於 ${targetDateStr} ${time} 前往門市取餐。`);
-    }
-
+    alert(`🎉 訂單已成功送出！請於 ${selectedDate} ${time} 前往門市取餐。`);
     cart = [];
     selectedCouponId = '';
     renderCart();
-    document.getElementById('cart-modal')?.classList.add('hidden');
+    document.getElementById('cart-modal').classList.add('hidden');
+
   } catch (error) {
     if (error === "QUOTA_FULL") {
       alert("抱歉！該時段名額剛剛被搶光了，請重新選擇其他時段。");
+    } else if (error === "SLOT_CUTOFF") {
+      alert("抱歉！距離取餐備餐時間已不足，請改選下一個時段。");
+    } else if (error === "HOLIDAY_PREORDER_ONLY") {
+      alert("抱歉！今日為假日模式，僅開放提前預訂明天以後的餐點。");
     } else if (error === "STORE_CLOSED") {
-      alert("抱歉！該日期門市店休，請選擇其他日期。");
+      alert("抱歉！該日期門市店休，請改選其他日期。");
     } else {
-      console.error("結帳失敗：", error);
-      alert("系統連線異常，請稍後再試。");
+      console.error("交易發生錯誤", error);
+      alert("送出失敗，請確認網路連線或帳號狀態。");
     }
   } finally {
-    btn.innerText = "確認結帳";
-    btn.disabled = cart.length === 0;
+    btn.innerText = currentUserProfile?.isBlacklisted ? "帳號已限制點餐" : "確認送出訂單";
+    if (cart.length > 0 && !currentUserProfile?.isBlacklisted) btn.disabled = false;
   }
 });
 
 // ==========================================
-// 10. 即時訂單追蹤、退單重改與綠色取餐提醒
+// 11. 即時訂單追蹤、取餐綠屏音效與退單修改
 // ==========================================
 function listenToUserOrders(memberId) {
+  const ordersRef = collection(db, "orders");
+  const q = query(ordersRef, where("uid", "==", memberId));
+
   if (unsubOrders) unsubOrders();
 
-  const q = query(collection(db, "orders"), where("uid", "==", memberId));
   unsubOrders = onSnapshot(q, (snapshot) => {
-    const orders = [];
-    snapshot.forEach(d => orders.push({ id: d.id, ...d.data() }));
-    orders.sort((a, b) => (b.pickupTime || '').localeCompare(a.pickupTime || ''));
+    snapshot.docChanges().forEach((change) => {
+      if (change.type === "modified") {
+        const order = change.doc.data();
+        if (order.status === "ready") {
+          document.getElementById('ready-overlay')?.classList.remove('hidden');
+          const audio = document.getElementById('sound-ready');
+          if (audio) audio.play().catch(e => console.log("需使用者互動才能播音", e));
+        }
+      }
+    });
 
-    const readyOrder = orders.find(o => o.status === 'ready');
-    const pickupAlert = document.getElementById('pickup-alert-overlay');
-    if (readyOrder && pickupAlert) {
-      if (activePickupOrderId !== readyOrder.id) {
-        activePickupOrderId = readyOrder.id;
-        playPickupChime();
-      }
-      const alertInfo = document.getElementById('pickup-alert-info');
-      if (alertInfo) {
-        alertInfo.innerText = `取餐門市：${readyOrder.storeId} ｜ 應付金額：$${readyOrder.totalAmount || 0}`;
-      }
-      pickupAlert.classList.remove('hidden');
-    } else if (pickupAlert) {
-      pickupAlert.classList.add('hidden');
+    const listContainer = document.getElementById('orders-list');
+    if (!listContainer) return;
+    if (snapshot.empty) {
+      listContainer.innerHTML = '<div style="text-align: center; color: #999; padding: 20px 0;">目前沒有訂單紀錄</div>';
+      return;
     }
 
-    renderOrdersList(orders);
+    const orders = [];
+    snapshot.forEach(docSnap => orders.push({ id: docSnap.id, ...docSnap.data() }));
+    orders.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+
+    listContainer.innerHTML = orders.map(order => {
+      let statusHtml = '';
+      if (order.status === 'unpaid') {
+        statusHtml = `<span style="background: #f8d7da; color: #721c24; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em;">💳 待櫃檯結帳</span>`;
+      } else if (order.status === 'pending') {
+        statusHtml = `<span style="background: #fff3cd; color: #856404; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em;">🕒 廚房準備中</span>`;
+      } else if (order.status === 'modified') {
+        statusHtml = `<span style="background: #ffeeba; color: #856404; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em; border: 1px solid #ffc107;">⚠️ 訂單已修改</span>`;
+      } else if (order.status === 'ready') {
+        statusHtml = `<span style="background: #d4edda; color: #155724; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em;">✅ 已完成，請取餐！</span>`;
+      } else if (order.status === 'finished') {
+        statusHtml = `<span style="background: #e2e3e5; color: #383d41; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em;">🏁 已結案</span>`;
+      }
+
+      const now = new Date();
+      const pickupTimeObj = new Date((order.pickupTime || '').replace(' ', 'T'));
+      const diffMinutes = (pickupTimeObj.getTime() - now.getTime()) / (1000 * 60);
+      const canModify = order.status === 'unpaid' || (diffMinutes >= 60 && (order.status === 'pending' || order.status === 'modified'));
+
+      let modifyBtnHtml = '';
+      if (canModify) {
+        modifyBtnHtml = `<button class="btn-modify-order" data-order-id="${order.id}" style="background-color: #ffc107; color: black; padding: 5px 10px; font-size: 0.85em; width: auto;">✏️ 重新點餐並退回此單</button>`;
+      } else if (order.status === 'pending' || order.status === 'modified') {
+        modifyBtnHtml = `<div style="color: #e74c3c; font-size: 0.8em; font-weight: bold;">🚫 距離取餐不到一小時，無法修改</div>`;
+      }
+
+      const itemsText = (order.items || []).map(i => {
+        const cat = i.category ? `[${i.category}] ` : '';
+        const addons = i.addonsText ? ` (+${i.addonsText})` : '';
+        return `${cat}${i.name}${addons} x${i.qty}`;
+      }).join('<br>');
+
+      const modeBadge = order.source === 'onsite_dinein' ? '🍽️ 現場內用'
+        : (order.source === 'onsite_takeout' ? '🥡 現場外帶' : '🌐 網路預訂');
+
+      return `
+        <div style="background: white; padding: 15px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); border-left: 5px solid ${order.status === 'ready' ? '#28a745' : (order.status === 'unpaid' ? '#dc3545' : '#3498db')};">
+          <div style="display: flex; justify-content: space-between; margin-bottom: 8px; align-items: center; gap: 8px;">
+            <strong style="font-size: 1.05em; color: #333;">${modeBadge}・${order.pickupTime}</strong>
+            ${statusHtml}
+          </div>
+          <div style="font-size: 0.85em; color: #888; margin-bottom: 8px;">門市：${order.storeId || '-'}</div>
+          <div style="color: #555; font-size: 0.95em; line-height: 1.6; margin-bottom: 10px;">
+            ${itemsText}
+          </div>
+          ${order.couponUsed ? `<div style="font-size:0.85em; color:#d35400; margin-bottom:6px;">🎟️ 套用優惠：${order.couponUsed.title}</div>` : ''}
+          <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed #eee; padding-top: 10px; gap: 10px;">
+            <div>${modifyBtnHtml}</div>
+            <div style="text-align: right; font-weight: bold; color: #e74c3c; font-size: 1.1em;">
+              總計：$${order.totalAmount}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
   });
 }
 
-function playPickupChime() {
+async function triggerModifyOrder(orderId) {
+  if (!confirm("確定要修改訂單嗎？這將會取消原本的訂單，並將餐點退回購物車讓您重新結帳。")) return;
+
+  const orderRef = doc(db, "orders", orderId);
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.18);
-    gain.gain.setValueAtTime(0.25, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.6);
-  } catch (_) {}
-}
-
-function renderOrdersList(orders) {
-  const listEl = document.getElementById('orders-list');
-  if (!listEl) return;
-
-  if (orders.length === 0) {
-    listEl.innerHTML = '<div style="text-align:center; color:#999; padding:20px 0;">目前尚無訂單紀錄</div>';
-    return;
-  }
-
-  const statusMap = {
-    pending: { text: '🕒 廚房準備中', color: '#e67e22', bg: '#fff8e6' },
-    modified: { text: '✏️ 已修改待確認', color: '#e67e22', bg: '#fff8e6' },
-    ready: { text: '✅ 已完成，請取餐！', color: '#155724', bg: '#d4edda' },
-    finished: { text: '✔️ 已結帳取餐', color: '#6c757d', bg: '#f8f9fa' }
-  };
-
-  listEl.innerHTML = orders.map(o => {
-    const st = statusMap[o.status] || statusMap.pending;
-    const itemsHtml = (o.items || []).map(i => {
-      const cat = i.category ? `[${i.category}] ` : '';
-      const addons = i.addonsText ? ` (+${i.addonsText})` : '';
-      return `<div>• ${cat}${i.name}${addons} x${i.qty}</div>`;
-    }).join('');
-
-    const canModify = o.status === 'pending' || o.status === 'modified';
-    const modifyBtn = canModify
-      ? `<button class="btn-modify-order" data-order-id="${o.id}" style="margin-top:8px; background:#dc3545; padding:6px 10px; font-size:0.9em;">🔄 退回購物車重新修改</button>`
-      : '';
-
-    return `
-      <div style="background:${st.bg}; border-left:5px solid ${st.color}; border-radius:8px; padding:12px; margin-bottom:12px;">
-        <div style="display:flex; justify-content:space-between; font-weight:bold; color:${st.color}; margin-bottom:6px;">
-          <span>${st.text}</span>
-          <span>${o.storeId}</span>
-        </div>
-        <div style="font-size:0.9em; color:#555; margin-bottom:6px;">取餐時間：${o.pickupTime || '-'}</div>
-        <div style="font-size:0.95em; color:#333; line-height:1.5;">${itemsHtml}</div>
-        ${o.couponUsed ? `<div style="font-size:0.85em; color:#d35400; margin-top:4px;">🎟️ 使用優惠：${o.couponUsed.title}</div>` : ''}
-        <div style="text-align:right; font-weight:bold; color:#d35400; margin-top:6px;">總計：$${o.totalAmount || 0}</div>
-        ${modifyBtn}
-      </div>
-    `;
-  }).join('');
-}
-
-document.getElementById('orders-list')?.addEventListener('click', async (e) => {
-  const btn = e.target.closest('.btn-modify-order');
-  if (!btn) return;
-  const orderId = btn.dataset.orderId;
-  if (!confirm("確定要取消此筆待製作訂單，並將餐點退回購物車重新修改嗎？")) return;
-
-  btn.disabled = true;
-  try {
-    const orderRef = doc(db, "orders", orderId);
     const snap = await getDoc(orderRef);
-    if (!snap.exists()) return;
-    const order = snap.data();
+    if (snap.exists()) {
+      const oldOrder = snap.data();
+      cart = (oldOrder.items || []).map(i => ({
+        ...i,
+        cartKey: i.cartKey || `${i.id}-${i.addonsText || ''}`
+      }));
 
-    if (order.status !== 'pending' && order.status !== 'modified') {
-      return alert("廚房已開始製作或已完成，無法線上修改！");
+      if (oldOrder.couponUsed?.id && activeLineUserId) {
+        if (oldOrder.status !== 'unpaid') {
+          await updateDoc(doc(db, "users", activeLineUserId, "coupons", oldOrder.couponUsed.id), {
+            isUsed: false
+          });
+        }
+        selectedCouponId = oldOrder.couponUsed.id;
+        updateCouponDropdown();
+      }
+
+      renderCart();
+      await deleteDoc(orderRef);
+      document.getElementById('orders-modal').classList.add('hidden');
+      document.getElementById('cart-modal').classList.remove('hidden');
+      alert("舊訂單已取消，餐點已退回購物車，請修改後重新結帳！");
     }
-
-    cart = (order.items || []).map(i => ({
-      cartKey: i.cartKey || `${i.id}__${i.addonsText || ''}`,
-      id: i.id,
-      category: i.category || '未分類',
-      name: i.name,
-      basePrice: i.basePrice || i.unitPrice,
-      unitPrice: i.unitPrice,
-      addonsText: i.addonsText || '',
-      qty: i.qty
-    }));
-
-    if (order.couponUsed?.id && activeMemberId) {
-      await updateDoc(doc(db, "users", activeMemberId, "coupons", order.couponUsed.id), {
-        isUsed: false
-      });
-      selectedCouponId = order.couponUsed.id;
-    }
-
-    await deleteDoc(orderRef);
-    renderCart();
-    document.getElementById('orders-modal')?.classList.add('hidden');
-    document.getElementById('cart-modal')?.classList.remove('hidden');
-    alert("已將餐點與優惠券退回購物車，修改完成後請重新送出結帳！");
   } catch (err) {
-    console.error("退單修改失敗", err);
-    alert("操作失敗，請稍後再試。");
-    btn.disabled = false;
+    console.error("修改訂單失敗", err);
+    alert("修改失敗，請稍後再試。");
   }
+}
+
+document.getElementById('orders-list')?.addEventListener('click', (e) => {
+  const modifyBtn = e.target.closest('.btn-modify-order');
+  if (modifyBtn?.dataset.orderId) triggerModifyOrder(modifyBtn.dataset.orderId);
 });
 
-document.getElementById('btn-my-orders')?.addEventListener('click', () => {
-  document.getElementById('orders-modal')?.classList.remove('hidden');
+// ==========================================
+// 12. 通用彈窗按鈕事件綁定（完整對應 index.html 所有按鈕）
+// ==========================================
+document.getElementById('floating-cart-btn')?.addEventListener('click', () => {
+  const selectedDate = document.getElementById('pickup-date-select')?.value;
+  if (selectedDate && currentOrderMode === 'online') renderTimeSlotDropdown(selectedDate);
+  document.getElementById('cart-modal')?.classList.remove('hidden');
 });
-document.getElementById('btn-close-orders')?.addEventListener('click', () => {
-  document.getElementById('orders-modal')?.classList.add('hidden');
-});
-document.getElementById('btn-dismiss-pickup-alert')?.addEventListener('click', () => {
-  document.getElementById('pickup-alert-overlay')?.classList.add('hidden');
-});
+document.getElementById('btn-close-cart')?.addEventListener('click', () => document.getElementById('cart-modal')?.classList.add('hidden'));
+document.getElementById('btn-my-orders')?.addEventListener('click', () => document.getElementById('orders-modal')?.classList.remove('hidden'));
+document.getElementById('btn-close-orders')?.addEventListener('click', () => document.getElementById('orders-modal')?.classList.add('hidden'));
+document.getElementById('btn-my-coupons')?.addEventListener('click', () => document.getElementById('coupons-modal')?.classList.remove('hidden'));
+document.getElementById('btn-close-coupons')?.addEventListener('click', () => document.getElementById('coupons-modal')?.classList.add('hidden'));
+document.getElementById('btn-member-card')?.addEventListener('click', () => document.getElementById('member-card-modal')?.classList.remove('hidden'));
+document.getElementById('btn-close-member-card')?.addEventListener('click', () => document.getElementById('member-card-modal')?.classList.add('hidden'));
+document.getElementById('btn-close-unpaid')?.addEventListener('click', () => document.getElementById('unpaid-overlay')?.classList.add('hidden'));
+document.getElementById('btn-close-ready')?.addEventListener('click', () => document.getElementById('ready-overlay')?.classList.add('hidden'));
