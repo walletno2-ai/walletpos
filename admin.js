@@ -9,7 +9,6 @@ import {
   addDoc, onSnapshot, query, where, writeBatch, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js";
 
-// TODO: 請替換為您的 Firebase 專案設定
 const firebaseConfig = {
   apiKey: "AIzaSyDjz0VUwlzRaxchvxVz-uWmOcCbEWUlKho",
   authDomain: "wallet-2026pos.firebaseapp.com",
@@ -156,7 +155,6 @@ onAuthStateChanged(auth, async (user) => {
       const systemTabBtn = document.getElementById('tab-btn-system');
       const welcomeMsg = document.getElementById('welcome-msg');
 
-      // 先載入全域等級設定（讓會員頁籤能正確顯示稱號）
       await loadMarketingConfig();
 
       if (currentIsSuperAdmin) {
@@ -185,7 +183,6 @@ onAuthStateChanged(auth, async (user) => {
         loginSection.classList.add('hidden');
         adminDashboard.classList.remove('hidden');
 
-        // 讀取授權門市的顯示名稱
         const branchList = [];
         for (const sid of allowedStores) {
           const bSnap = await getDoc(doc(db, "branches", sid));
@@ -268,7 +265,7 @@ function loadStoreData(storeId) {
 }
 
 // ==========================================
-// 3. 頁籤 1：菜單管理
+// 3. 頁籤 1：菜單管理（含 Excel .xlsx / CSV 匯出與匯入）
 // ==========================================
 function loadMenuData(storeId) {
   if (unsubscribeMenu) unsubscribeMenu();
@@ -326,6 +323,50 @@ function loadMenuData(storeId) {
     }
   });
 }
+
+// 匯出目前分店菜單為 Excel (.xlsx) 或 CSV（欄位完全對齊匯入範本）
+function exportCurrentMenu(format = 'xlsx') {
+  if (!currentStoreId) return alert("請先選擇門市");
+  const items = Object.values(currentMenuMap);
+  if (items.length === 0) return alert("目前此門市沒有任何餐點可供匯出！");
+
+  // 依分類與名稱排序，方便新店檢視與修改
+  items.sort((a, b) => {
+    const catCmp = (a.category || '未分類').localeCompare(b.category || '未分類', 'zh-TW');
+    if (catCmp !== 0) return catCmp;
+    return (a.name || '').localeCompare(b.name || '', 'zh-TW');
+  });
+
+  const rows = items.map(item => ({
+    name: item.name || '',
+    price: Number(item.price) || 0,
+    category: item.category || '未分類',
+    tags: item.tags || '',
+    addons: item.addons || '',
+    addons_price: Number(item.addons_price) || 0,
+    default_notes: item.default_notes || '',
+    status: item.isAvailable !== false ? '上架' : '售完'
+  }));
+
+  const worksheet = window.XLSX.utils.json_to_sheet(rows, {
+    header: ['name', 'price', 'category', 'tags', 'addons', 'addons_price', 'default_notes', 'status']
+  });
+
+  const workbook = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(workbook, worksheet, '菜單');
+
+  const todayStr = new Date().toLocaleDateString('en-CA');
+  const safeStoreName = currentStoreId.replace(/[\\/:*?"<>|]/g, '_');
+
+  if (format === 'csv') {
+    window.XLSX.writeFile(workbook, `${safeStoreName}_菜單_${todayStr}.csv`, { bookType: 'csv' });
+  } else {
+    window.XLSX.writeFile(workbook, `${safeStoreName}_菜單_${todayStr}.xlsx`, { bookType: 'xlsx' });
+  }
+}
+
+document.getElementById('btn-export-xlsx').addEventListener('click', () => exportCurrentMenu('xlsx'));
+document.getElementById('btn-export-csv').addEventListener('click', () => exportCurrentMenu('csv'));
 
 document.getElementById('menu-list').addEventListener('click', async (e) => {
   const editBtn = e.target.closest('.btn-edit-item');
@@ -465,7 +506,7 @@ document.getElementById('btn-import').addEventListener('click', () => {
             addons: item['addons'] ? String(item['addons']).trim() : '',
             addons_price: parseInt(item['addons_price'], 10) || 0,
             default_notes: item['default_notes'] ? String(item['default_notes']).trim() : '',
-            isAvailable: item['status'] === '上架'
+            isAvailable: item['status'] !== '售完'
           });
           successCount++;
         }
@@ -718,8 +759,8 @@ function renderAdminOrdersList() {
       const addons = i.addonsText ? ` (+${i.addonsText})` : '';
       return `<div>• ${cat}${i.name}${addons} <strong>x${i.qty}</strong></div>`;
     }).join('');
-    const couponHtml = order.couponTitle
-      ? `<div style="color: #28a745; font-size: 0.9em; margin-top: 6px;">🎟️ 使用優惠券：${order.couponTitle}</div>`
+    const couponHtml = (order.couponTitle || order.couponUsed?.title)
+      ? `<div style="color: #28a745; font-size: 0.9em; margin-top: 6px;">🎟️ 使用優惠券：${order.couponTitle || order.couponUsed.title}</div>`
       : '';
 
     return `
@@ -748,7 +789,7 @@ document.getElementById('order-filter-keyword').addEventListener('input', render
 document.getElementById('order-filter-status').addEventListener('change', renderAdminOrdersList);
 
 // ==========================================
-// 7. 頁籤 5：會員管理
+// 7. 頁籤 5：會員管理（含總部老闆專屬：修改消費金額 & 刪除此會員）
 // ==========================================
 async function loadAllMembers() {
   const container = document.getElementById('members-list');
@@ -862,11 +903,12 @@ async function openMemberDetailModal(uid) {
 
 function renderMemberModalContent(member) {
   const isBlack = member.isBlacklisted === true;
+  const displayName = member.name || member.phone || '未命名會員';
 
-  document.getElementById('md-name').innerText = member.name || '未命名會員';
+  document.getElementById('md-name').innerText = displayName;
   document.getElementById('md-phone').innerText = member.phone || '尚未綁定';
   document.getElementById('md-birthmonth').innerText = member.birthMonth ? `${member.birthMonth} 月` : '未設定';
-  document.getElementById('md-email').innerText = member.email || '-';
+  document.getElementById('md-uid').innerText = member.uid || '-';
   document.getElementById('md-level').innerText = getMemberLevelName(member.totalSpent);
   document.getElementById('md-spent').innerText = `$${member.totalSpent || 0}`;
 
@@ -891,7 +933,97 @@ function renderMemberModalContent(member) {
     btnEl.className = 'btn-danger';
   }
 
-  btnEl.onclick = () => toggleMemberBlacklist(member.uid, isBlack, member.name || member.phone || '此會員');
+  btnEl.onclick = () => toggleMemberBlacklist(member.uid, isBlack, displayName);
+
+  // 👑 僅總部老闆 (super_admin) 可見「修改累積消費金額」與「刪除此會員」
+  const superAdminBox = document.getElementById('md-super-admin-box');
+  if (currentIsSuperAdmin) {
+    superAdminBox.classList.remove('hidden');
+    const spentInput = document.getElementById('input-md-edit-spent');
+    spentInput.value = member.totalSpent || 0;
+
+    document.getElementById('btn-md-save-spent').onclick = () =>
+      updateMemberTotalSpent(member.uid, displayName);
+
+    document.getElementById('btn-md-delete-member').onclick = () =>
+      deleteMemberAccount(member.uid, displayName);
+  } else {
+    superAdminBox.classList.add('hidden');
+  }
+}
+
+// 總部老闆專屬：修改會員累積消費金額
+async function updateMemberTotalSpent(uid, displayName) {
+  if (!currentIsSuperAdmin) return alert("權限不足：僅總部最高權限可修改消費金額。");
+
+  const inputEl = document.getElementById('input-md-edit-spent');
+  const newSpent = parseInt(inputEl.value, 10);
+  if (isNaN(newSpent) || newSpent < 0) {
+    return alert("請輸入大於或等於 0 的有效數字金額！");
+  }
+
+  if (!confirm(`確定要將會員「${displayName}」的累積消費金額更新為 $${newSpent} 嗎？`)) return;
+
+  const btn = document.getElementById('btn-md-save-spent');
+  btn.disabled = true;
+
+  try {
+    await updateDoc(doc(db, "users", uid), {
+      totalSpent: newSpent,
+      globalPoints: newSpent
+    });
+
+    const target = allMembersList.find(m => m.uid === uid);
+    if (target) {
+      target.totalSpent = newSpent;
+      target.globalPoints = newSpent;
+      allMembersList.sort((a, b) => (b.totalSpent || 0) - (a.totalSpent || 0));
+      renderMemberModalContent(target);
+      renderMembersList();
+    }
+    alert(`✅ 已成功將「${displayName}」的累積消費更新為 $${newSpent}！`);
+  } catch (err) {
+    console.error("修改累積消費失敗", err);
+    alert("更新失敗：" + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// 總部老闆專屬：刪除此會員（一併清除其優惠券子集合）
+async function deleteMemberAccount(uid, displayName) {
+  if (!currentIsSuperAdmin) return alert("權限不足：僅總部最高權限可刪除會員。");
+
+  const confirm1 = confirm(`⚠️ 警告：確定要永久刪除會員「${displayName}」嗎？\n此操作將移除該會員檔案與所有優待券紀錄，且無法復原！`);
+  if (!confirm1) return;
+
+  const btn = document.getElementById('btn-md-delete-member');
+  btn.disabled = true;
+  btn.innerText = "刪除中...";
+
+  try {
+    // 1. 先刪除該會員底下的 coupons 子集合文件
+    const couponsSnap = await getDocs(collection(db, "users", uid, "coupons"));
+    if (!couponsSnap.empty) {
+      const batch = writeBatch(db);
+      couponsSnap.forEach(cDoc => batch.delete(cDoc.ref));
+      await batch.commit();
+    }
+
+    // 2. 再刪除會員主文件
+    await deleteDoc(doc(db, "users", uid));
+
+    allMembersList = allMembersList.filter(m => m.uid !== uid);
+    renderMembersList();
+    document.getElementById('member-detail-modal').classList.add('hidden');
+    alert(`🗑️ 已永久刪除會員「${displayName}」！`);
+  } catch (err) {
+    console.error("刪除會員失敗", err);
+    alert("刪除失敗：" + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerText = "🗑️ 刪除此會員";
+  }
 }
 
 async function toggleMemberBlacklist(uid, currentStatus, displayName) {
@@ -1130,7 +1262,6 @@ document.getElementById('btn-push-month-coupon').addEventListener('click', async
     const expireDate = new Date();
     expireDate.setDate(expireDate.getDate() + formData.validDays);
 
-    // Firestore writeBatch 單批上限 500 筆，採分批寫入
     const chunkSize = 400;
     for (let i = 0; i < normalMembers.length; i += chunkSize) {
       const batch = writeBatch(db);
@@ -1210,7 +1341,6 @@ async function renderBranchesManageList() {
     });
   });
 
-  // 渲染「建立新店長」的門市勾選框
   const cbContainer = document.getElementById('new-mgr-stores-checkboxes');
   if (cbContainer) {
     cbContainer.innerHTML = allBranchesCache.map(b => `
@@ -1220,7 +1350,6 @@ async function renderBranchesManageList() {
     `).join('');
   }
 
-  // 渲染分店列表
   const listEl = document.getElementById('branches-manage-list');
   if (!listEl) return;
   const baseUrl = window.location.href.replace(/admin\.html.*$/, 'index.html');
@@ -1289,7 +1418,6 @@ document.getElementById('btn-create-branch').addEventListener('click', async () 
   }
 });
 
-// 使用副實例建立店長帳號（老闆不會被登出）
 document.getElementById('btn-create-manager').addEventListener('click', async () => {
   const name = document.getElementById('new-mgr-name').value.trim();
   const account = document.getElementById('new-mgr-account').value.trim();

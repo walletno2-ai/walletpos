@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>老闆與店長後台 - 早餐店線上點餐系統</title>
-  <!-- 引入 SheetJS 套件以支援 Excel / CSV 批次匯入 -->
+  <!-- 引入 SheetJS 套件以支援 Excel / CSV 批次匯入與匯出 -->
   <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
   <style>
     body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; max-width: 980px; margin: auto; background-color: #f4f6f8; }
@@ -118,12 +118,16 @@
     <div id="pane-menu" class="tab-pane active">
       <div class="card" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
         <h3 style="margin: 0;">分店專屬菜單列表</h3>
-        <button id="btn-open-add-menu" class="btn-success">+ 新增餐點</button>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button id="btn-export-xlsx" style="background-color: #217346;">📥 匯出 Excel (.xlsx)</button>
+          <button id="btn-export-csv" style="background-color: #17a2b8;">📄 匯出 CSV</button>
+          <button id="btn-open-add-menu" class="btn-success">+ 新增餐點</button>
+        </div>
       </div>
 
       <div class="card" style="background-color: #f8f9fa; border: 1px dashed #ccc;">
         <h4 style="margin-top: 0; margin-bottom: 6px;">大量匯入菜單 (Excel .xlsx / CSV)</h4>
-        <p style="font-size: 0.85em; color: #666; margin-top: 0;">對應欄位：name, price, category, tags, addons, addons_price, default_notes, status</p>
+        <p style="font-size: 0.85em; color: #666; margin-top: 0;">對應欄位：name, price, category, tags, addons, addons_price, default_notes, status（可直接使用上方匯出的檔案修改後匯入新店）</p>
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
           <input type="file" id="file-import" accept=".csv, .xlsx" style="width: auto;" />
           <button id="btn-import" style="background-color: #17a2b8;">執行匯入</button>
@@ -454,7 +458,7 @@
     </div>
   </div>
 
-  <!-- ================= 彈出視窗 3：會員詳情與黑名單 ================= -->
+  <!-- ================= 彈出視窗 3：會員詳情、黑名單與老闆專屬管理 ================= -->
   <div id="member-detail-modal" class="modal-overlay hidden">
     <div class="modal-content" style="max-width: 520px;">
       <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #eee; padding-bottom: 10px; margin-bottom: 14px;">
@@ -466,16 +470,35 @@
         <div><strong>🎂 壽星月：</strong><span id="md-birthmonth">未設定</span></div>
         <div><strong>👑 等級：</strong><span id="md-level">-</span></div>
         <div><strong>💰 累積消費：</strong><span id="md-spent" style="color:#e67e22; font-weight:bold;">$0</span></div>
-        <div style="grid-column: 1 / -1;"><strong>✉️ Email：</strong><span id="md-email">-</span></div>
+        <div style="grid-column: 1 / -1;"><strong>🔑 會員 UID：</strong><span id="md-uid" style="font-size: 0.85em; color: #666;">-</span></div>
       </div>
 
-      <div id="md-blacklist-box" style="padding: 12px; border-radius: 6px; border: 1px solid #dee2e6; display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 15px;">
+      <!-- 黑名單控制區 -->
+      <div id="md-blacklist-box" style="padding: 12px; border-radius: 6px; border: 1px solid #dee2e6; display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;">
         <span id="md-blacklist-desc" style="font-size: 0.9em;"></span>
         <button id="btn-md-toggle-blacklist" style="white-space: nowrap;"></button>
       </div>
 
+      <!-- 總部老闆專屬操作區（調整累積消費金額 & 刪除會員，僅 super_admin 顯示） -->
+      <div id="md-super-admin-box" class="hidden" style="background: #fffdf0; border: 1px solid #ffe082; border-left: 5px solid #ffc107; padding: 12px; border-radius: 6px; margin-bottom: 15px;">
+        <div style="font-weight: bold; color: #856404; margin-bottom: 8px; font-size: 0.95em;">👑 總部最高權限操作</div>
+
+        <label for="input-md-edit-spent" style="display: block; font-size: 0.85em; color: #555; margin-bottom: 4px;">
+          修改累積消費金額（可填入舊系統延續金額或直接調整）：
+        </label>
+        <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+          <input type="number" id="input-md-edit-spent" min="0" placeholder="輸入新的累積消費總額 ($)" style="flex: 1;">
+          <button id="btn-md-save-spent" class="btn-warning" style="white-space: nowrap;">💾 更新金額</button>
+        </div>
+
+        <div style="border-top: 1px dashed #e6d18a; padding-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+          <span style="font-size: 0.85em; color: #721c24;">永久移除此會員與其優惠券資料：</span>
+          <button id="btn-md-delete-member" class="btn-danger" style="white-space: nowrap;">🗑️ 刪除此會員</button>
+        </div>
+      </div>
+
       <h4 style="margin: 0 0 8px 0; border-bottom: 1px solid #eee; padding-bottom: 6px;">近期購買紀錄 (最新 20 筆)</h4>
-      <div id="md-orders-list" style="max-height: 220px; overflow-y: auto; margin-bottom: 15px;"></div>
+      <div id="md-orders-list" style="max-height: 200px; overflow-y: auto; margin-bottom: 15px;"></div>
 
       <button id="btn-close-member-modal" class="btn-secondary" style="width: 100%;">關閉視窗</button>
     </div>
