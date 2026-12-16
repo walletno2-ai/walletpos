@@ -82,7 +82,7 @@
       margin: 2px 4px 2px 0;
     }
 
-    /* 點餐模式切換 */
+    /* 點餐模式切換（暫時隱藏，日後開啟直接移除外層 hidden 即可） */
     .mode-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
     .mode-btn {
       background: #e9ecef;
@@ -227,7 +227,7 @@
 </head>
 <body>
 
-  <!-- LINE 登入區塊（取代原本 Google 登入） -->
+  <!-- LINE 登入區塊 -->
   <div id="login-section" class="card" style="text-align: center; margin-top: 50px; padding: 28px 20px;">
     <h2 style="margin-top: 0;">🍳 歡迎光臨線上點餐</h2>
     <div style="margin-bottom: 18px; text-align: left;">
@@ -286,8 +286,8 @@
       </div>
     </div>
 
-    <!-- 點餐模式切換（網路預訂 / 現場內用 / 現場外帶） -->
-    <div class="card" style="padding: 12px;">
+    <!-- 暫時隱藏：點餐模式切換（現場內用／現場外帶先隱藏，日後開啟只要移除 class="hidden" 即可） -->
+    <div id="order-mode-card" class="card hidden" style="padding: 12px;">
       <div style="font-weight: bold; margin-bottom: 8px; font-size: 0.95em;">📌 請選擇點餐方式：</div>
       <div class="mode-grid">
         <button type="button" class="mode-btn active-online" data-mode="online">🌐 網路預訂</button>
@@ -350,7 +350,7 @@
         </select>
       </div>
 
-      <!-- 網路預訂時段選擇區（現場模式會自動隱藏） -->
+      <!-- 網路預訂時段選擇區 -->
       <div id="slot-selection-section" style="background: #f8f9fa; padding: 10px; border-radius: 8px; margin-bottom: 14px;">
         <label for="pickup-date-select" style="font-weight: bold; display: block; margin-bottom: 4px;">📅 選擇取餐日期：</label>
         <select id="pickup-date-select" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; margin-bottom: 10px;"></select>
@@ -396,7 +396,7 @@
     </div>
   </div>
 
-  <!-- 彈窗 5：數位會員名片（方便現場出示給櫃檯查詢） -->
+  <!-- 彈窗 5：數位會員名片（方便現場紙本點餐時出示給櫃檯查詢） -->
   <div id="member-card-modal" class="modal-overlay center hidden">
     <div class="modal-content" style="text-align: center; background: linear-gradient(135deg, #6c3483, #8e44ad); color: white;">
       <div style="font-size: 0.9em; opacity: 0.85;">數位會員名片・請出示給櫃檯</div>
@@ -411,7 +411,7 @@
     </div>
   </div>
 
-  <!-- 滿版提示 1：現場點餐未結帳提醒 -->
+  <!-- 滿版提示 1：現場點餐未結帳提醒（預留保留） -->
   <div id="unpaid-overlay" class="modal-overlay center hidden" style="background: rgba(220, 53, 69, 0.96); z-index: 9998; flex-direction: column; color: white; text-align: center; padding: 24px;">
     <h1 style="font-size: 3.2em; margin: 0 0 8px 0;">💳</h1>
     <h2 style="margin: 0 0 12px 0;">請先至櫃檯結帳！</h2>
