@@ -39,11 +39,11 @@ let selectedDateStr = "";
 let allMembersList = [];
 let allBranchesCache = [];
 
-// 06:00 ~ 13:00 每半小時時段陣列
+// 00:00 ~ 23:30 每半小時時段陣列（24 小時全天候測試用）
 const timeSlotsList = [];
-for (let h = 6; h <= 13; h++) {
+for (let h = 0; h <= 23; h++) {
   timeSlotsList.push(`${String(h).padStart(2, '0')}:00`);
-  if (h !== 13) timeSlotsList.push(`${String(h).padStart(2, '0')}:30`);
+  timeSlotsList.push(`${String(h).padStart(2, '0')}:30`);
 }
 
 // 預設行銷設定（首次載入若資料庫尚無資料時使用）
@@ -55,11 +55,46 @@ let marketingConfig = {
     { name: "大冰奶特級大師", threshold: 2500, couponTitle: "大師升級 50 元折價券", couponType: "discount", couponValue: "50", minSpend: 150, validDays: 30 }
   ],
   achievements: [
-    { icon: "👶", name: "早餐初心", threshold: 0 },
-    { icon: "🍳", name: "蛋餅愛好者", threshold: 500 },
-    { icon: "🧋", name: "大冰奶信徒", threshold: 1500 },
-    { icon: "👑", name: "早起鳥神人", threshold: 3000 }
-  ],
+  { icon: "👶", name: "早餐初心", threshold: 0 },
+  { icon: "🍳", name: "蛋餅愛好者", threshold: 500 },
+  { icon: "🥪", name: "吐司邊守護者", threshold: 1000 },
+  { icon: "🥛", name: "大冰奶信徒", threshold: 1500 },
+  { icon: "🥓", name: "培根起司控", threshold: 2000 },
+  { icon: "👑", name: "早起鳥神人", threshold: 3000 },
+  { icon: "☕", name: "咖啡因重度患者", threshold: 3500 },
+  { icon: "🍟", name: "早晨也要吃炸物", threshold: 4000 },
+  { icon: "🥛", name: "腸胃清道夫認證", threshold: 4500 },
+  { icon: "🥐", name: "可頌酥皮鑑定師", threshold: 5000 },
+  { icon: "🥞", name: "甜鹹雙修大師", threshold: 5500 },
+  { icon: "🌅", name: "跟老闆同時開門", threshold: 6500 },
+  { icon: "🐱", name: "肥貓糾察隊隊長", threshold: 7000 },
+  { icon: "🔥", name: "煎台靈魂伴侶", threshold: 7500 },
+  { icon: "🏃", name: "打卡前五分鐘衝刺王", threshold: 8000 },
+  { icon: "🧀", name: "萬物皆可加起司", threshold: 8500 },
+  { icon: "🥢", name: "醬油膏藝術家", threshold: 9000 },
+  { icon: "⭐", name: "早餐店隱藏股東", threshold: 9500 },
+  { icon: "💰", name: "萬元早餐俱樂部", threshold: 10000 },
+  { icon: "🛵", name: "免下車秒取達人", threshold: 10500 },
+  { icon: "🍳", name: "半熟蛋爆漿精算師", threshold: 11000 },
+  { icon: "🥤", name: "冰塊甜度控制狂", threshold: 11500 },
+  { icon: "🌞", name: "晨間正能量大使", threshold: 12000 },
+  { icon: "🏅", name: "全菜單制霸挑戰者", threshold: 12500 },
+  { icon: "🦖", name: "暴龍級早午餐胃", threshold: 13000 },
+  { icon: "⏰", name: "鬧鐘響一聲就起床", threshold: 13500 },
+  { icon: "🎯", name: "閉著眼都會點餐", threshold: 14000 },
+  { icon: "🎖️", name: "阿姨都叫我帥哥美女", threshold: 14500 },
+  { icon: "🚀", name: "早餐宇宙領航員", threshold: 15000 },
+  { icon: "🛸", name: "外星人也想吃這家", threshold: 15500 },
+  { icon: "🧙", name: "醬料調配大法師", threshold: 16000 },
+  { icon: "🦁", name: "晨間草原之王", threshold: 16500 },
+  { icon: "🏆", name: "年度全勤吃貨王", threshold: 17000 },
+  { icon: "💎", name: "鑽石級大冰奶教主", threshold: 17500 },
+  { icon: "🐉", name: "傳說中的晨間神龍", threshold: 18000 },
+  { icon: "🎰", name: "今天吃什麼不用想", threshold: 18500 },
+  { icon: "🏰", name: "早餐王國榮譽公爵", threshold: 19000 },
+  { icon: "🎉", name: "只差一步就登頂", threshold: 19500 },
+  { icon: "🛸", name: "兩萬傳奇・早餐店榮譽董事", threshold: 20000 }
+],
   monthlyCoupons: {},
   birthdayCoupon: {
     enabled: false,
