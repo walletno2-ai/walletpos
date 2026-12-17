@@ -133,13 +133,16 @@ const PrinterService = {
       y += extraGap;
     };
 
-    const addDivider = (gap = 14) => {
+    const addDivider = (gap = 16) => {
       y += 6;
       drawQueue.push({ type: 'line', y });
       y += gap;
     };
 
-    // 1. 單別與號碼（從 48px 加大到 60px）
+    const UNIFIED_FONT = 'bold 60px sans-serif';
+    const LINE_HEIGHT = 74;
+
+    // 1. 單別與號碼（已移除顧客名稱）
     const phoneSuffix = (order.phone || '').length >= 3 ? order.phone.slice(-3) : '無';
     const typeLabel = order.source === 'onsite_dinein'
       ? `【內用】#${order.pickupCode || ''}`
@@ -147,44 +150,41 @@ const PrinterService = {
         ? `【外帶】*${order.pickupCode || phoneSuffix}`
         : `【預訂】*${phoneSuffix}`;
 
-    addText(typeLabel, 'bold 60px sans-serif', 74, 'center', 8);
+    addText(typeLabel, UNIFIED_FONT, LINE_HEIGHT, 'center', 8);
 
-    // 2. 顧客與取餐時間（從 30px/28px 加大到 36px/34px）
-    if (order.customerName) {
-      addText(`顧客：${order.customerName}`, 'bold 36px sans-serif', 46, 'center');
-    }
+    // 2. 取餐時間
     const displayTime = order.pickupTime ? order.pickupTime.substring(5) : new Date().toLocaleTimeString('zh-TW', { hour12: false });
-    addText(`取餐：${displayTime}`, 'bold 34px sans-serif', 44, 'center', 4);
-    addDivider(16);
+    addText(`取餐：${displayTime}`, UNIFIED_FONT, LINE_HEIGHT, 'center', 4);
+    addDivider(18);
 
-    // 3. 餐點明細（品項從 36px 加大到 46px；加註從 28px 加大到 36px）
+    // 3. 餐點明細
     if (grouped.length === 0) {
-      addText('(無明細 / 現場叫號單)', 'bold 34px sans-serif', 46, 'center', 8);
+      addText('(無明細)', UNIFIED_FONT, LINE_HEIGHT, 'center', 8);
     } else {
       grouped.forEach((group, gIdx) => {
-        if (gIdx > 0) addDivider(14);
+        if (gIdx > 0) addDivider(16);
         group.items.forEach(item => {
-          const itemLine = `[${group.shortCategory}] ${item.name}  x${item.qty}`;
-          addText(itemLine, 'bold 46px sans-serif', 60, 'left', 4);
+          const itemLine = `[${group.shortCategory}] ${item.name} x${item.qty}`;
+          addText(itemLine, UNIFIED_FONT, LINE_HEIGHT, 'left', 6);
           if (item.addonsText) {
-            addText(`   +${item.addonsText}`, 'bold 36px sans-serif', 46, 'left', 6);
+            addText(`+${item.addonsText}`, UNIFIED_FONT, LINE_HEIGHT, 'left', 6);
           }
         });
       });
     }
 
-    // 4. 優惠券／備註（從 30px 加大到 36px）
+    // 4. 優惠券／備註
     if (order.couponSummary) {
-      addDivider(14);
-      addText(`優惠：${order.couponSummary}`, 'bold 36px sans-serif', 48, 'left', 4);
+      addDivider(16);
+      addText(`優惠：${order.couponSummary}`, UNIFIED_FONT, LINE_HEIGHT, 'left', 6);
     }
 
-    addDivider(16);
+    addDivider(18);
 
-    // 5. 付款狀態與總計（從 40px 加大到 48px）
+    // 5. 付款狀態與總計
     const payStatus = order.isPaid ? '已付款' : '未付款';
     const amount = order.finalTotal ?? order.totalAmount ?? 0;
-    addText(`${payStatus}   總計：$${amount}`, 'bold 48px sans-serif', 62, 'center', 10);
+    addText(`${payStatus} $${amount}`, UNIFIED_FONT, LINE_HEIGHT, 'center', 10);
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
