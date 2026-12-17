@@ -97,7 +97,7 @@ const PrinterService = {
 
   buildReceiptImage(order) {
     const width = 576;
-    const padding = 24;
+    const padding = 20;
     const maxTextWidth = width - padding * 2;
     const grouped = groupAndSortItems(order.items || []);
 
@@ -133,12 +133,13 @@ const PrinterService = {
       y += extraGap;
     };
 
-    const addDivider = (gap = 12) => {
-      y += 4;
+    const addDivider = (gap = 14) => {
+      y += 6;
       drawQueue.push({ type: 'line', y });
       y += gap;
     };
 
+    // 1. 單別與號碼（從 48px 加大到 60px）
     const phoneSuffix = (order.phone || '').length >= 3 ? order.phone.slice(-3) : '無';
     const typeLabel = order.source === 'onsite_dinein'
       ? `【內用】#${order.pickupCode || ''}`
@@ -146,42 +147,48 @@ const PrinterService = {
         ? `【外帶】*${order.pickupCode || phoneSuffix}`
         : `【預訂】*${phoneSuffix}`;
 
-    addText(typeLabel, 'bold 48px sans-serif', 60, 'center', 6);
+    addText(typeLabel, 'bold 60px sans-serif', 74, 'center', 8);
+
+    // 2. 顧客與取餐時間（從 30px/28px 加大到 36px/34px）
     if (order.customerName) {
-      addText(`顧客：${order.customerName}`, 'bold 30px sans-serif', 40, 'center');
+      addText(`顧客：${order.customerName}`, 'bold 36px sans-serif', 46, 'center');
     }
     const displayTime = order.pickupTime ? order.pickupTime.substring(5) : new Date().toLocaleTimeString('zh-TW', { hour12: false });
-    addText(`取餐：${displayTime}`, 'bold 28px sans-serif', 38, 'center', 4);
-    addDivider(14);
+    addText(`取餐：${displayTime}`, 'bold 34px sans-serif', 44, 'center', 4);
+    addDivider(16);
 
+    // 3. 餐點明細（品項從 36px 加大到 46px；加註從 28px 加大到 36px）
     if (grouped.length === 0) {
-      addText('(無明細 / 現場叫號單)', 'bold 28px sans-serif', 40, 'center', 6);
+      addText('(無明細 / 現場叫號單)', 'bold 34px sans-serif', 46, 'center', 8);
     } else {
       grouped.forEach((group, gIdx) => {
-        if (gIdx > 0) addDivider(12);
+        if (gIdx > 0) addDivider(14);
         group.items.forEach(item => {
           const itemLine = `[${group.shortCategory}] ${item.name}  x${item.qty}`;
-          addText(itemLine, 'bold 36px sans-serif', 48, 'left');
+          addText(itemLine, 'bold 46px sans-serif', 60, 'left', 4);
           if (item.addonsText) {
-            addText(`   +${item.addonsText}`, 'bold 28px sans-serif', 38, 'left', 4);
+            addText(`   +${item.addonsText}`, 'bold 36px sans-serif', 46, 'left', 6);
           }
         });
       });
     }
 
+    // 4. 優惠券／備註（從 30px 加大到 36px）
     if (order.couponSummary) {
-      addDivider(12);
-      addText(`優惠：${order.couponSummary}`, 'bold 30px sans-serif', 40, 'left', 4);
+      addDivider(14);
+      addText(`優惠：${order.couponSummary}`, 'bold 36px sans-serif', 48, 'left', 4);
     }
 
-    addDivider(14);
+    addDivider(16);
+
+    // 5. 付款狀態與總計（從 40px 加大到 48px）
     const payStatus = order.isPaid ? '已付款' : '未付款';
     const amount = order.finalTotal ?? order.totalAmount ?? 0;
-    addText(`${payStatus}   總計：$${amount}`, 'bold 40px sans-serif', 54, 'center', 8);
+    addText(`${payStatus}   總計：$${amount}`, 'bold 48px sans-serif', 62, 'center', 10);
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
-    canvas.height = Math.max(y + 30, 180);
+    canvas.height = Math.max(y + 32, 200);
     const ctx = canvas.getContext('2d');
 
     ctx.fillStyle = '#FFFFFF';
@@ -201,8 +208,8 @@ const PrinterService = {
         }
       } else if (cmd.type === 'line') {
         ctx.strokeStyle = '#000000';
-        ctx.lineWidth = 3;
-        ctx.setLineDash([10, 6]);
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 8]);
         ctx.beginPath();
         ctx.moveTo(padding, cmd.y);
         ctx.lineTo(width - padding, cmd.y);
