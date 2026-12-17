@@ -64,10 +64,11 @@ let baseSlotsSettings = { weekday: {}, holiday: {} };
 let dailySlotsUsage = {};
 let calendarSettings10Days = {};
 
+// 00:00 ~ 23:30 每半小時時段陣列（24 小時全天候測試用）
 const timeSlotsList = [];
-for (let h = 6; h <= 13; h++) {
+for (let h = 0; h <= 23; h++) {
   timeSlotsList.push(`${String(h).padStart(2, '0')}:00`);
-  if (h !== 13) timeSlotsList.push(`${String(h).padStart(2, '0')}:30`);
+  timeSlotsList.push(`${String(h).padStart(2, '0')}:30`);
 }
 
 // ==========================================
