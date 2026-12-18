@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>約豊 - 叫貨與廠商管理（完整權限連動版）</title>
+
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+  <style>
+    body { font-family: 'Segoe UI', '微軟正黑體', sans-serif; max-width: 1120px; margin: auto; padding: 20px; background: #f4f6f8; color: #222; }
+    .hidden { display: none !important; }
+    .card { background: #fff; border-radius: 8px; padding: 18px 20px; margin-bottom: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    .mode-banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 0.9em; font-weight: bold; background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+
+    /* 分頁 */
+    .sub-tabs { display: flex; gap: 8px; border-bottom: 2px solid #dee2e6; padding-bottom: 10px; margin-bottom: 16px; overflow-x: auto; }
+    .sub-tab-btn { padding: 10px 16px; border: none; border-radius: 6px 6px 0 0; background: #e9ecef; color: #333; font-weight: bold; cursor: pointer; white-space: nowrap; }
+    .sub-tab-btn.active { background: #007bff; color: #fff; }
+    .sub-pane { display: none; }
+    .sub-pane.active { display: block; }
+
+    /* 按鈕與表單 */
+    button, .btn-link { padding: 8px 14px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; color: #fff; background: #007bff; text-decoration: none; display: inline-block; font-size: 14px; }
+    button:hover, .btn-link:hover { opacity: 0.9; }
+    button:disabled { background: #ccc !important; cursor: not-allowed; }
+    .btn-success { background: #28a745; }
+    .btn-warning { background: #ff9800; }
+    .btn-danger { background: #dc3545; }
+    .btn-secondary { background: #6c757d; }
+    .btn-info { background: #17a2b8; }
+    .btn-purple { background: #6f42c1; }
+    .btn-sm { padding: 5px 10px; font-size: 0.85em; }
+
+    input, select { padding: 8px 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; box-sizing: border-box; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    @media (max-width: 780px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; } }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid #e9ecef; text-align: left; }
+    th { background: #f8f9fa; font-weight: bold; white-space: nowrap; }
+    .text-right { text-align: right; }
+
+    .info-box { background: #e8f5e9; padding: 10px 14px; border-radius: 6px; border-left: 5px solid #28a745; margin: 10px 0; line-height: 1.7; font-size: 14px; }
+    .reminder-ok { background: #e8f5e9; border-left: 5px solid #28a745; padding: 10px 14px; border-radius: 6px; margin: 10px 0; }
+    .reminder-warn { background: #ffebee; border-left: 5px solid #dc3545; padding: 10px 14px; border-radius: 6px; margin: 10px 0; }
+    .total-box { background: #fff3e0; padding: 14px; border-radius: 6px; border: 1px solid #ffe0b2; text-align: right; font-size: 19px; font-weight: bold; color: #e65100; margin-top: 12px; }
+    .stat-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #eef6ff; border: 1px solid #b8daff; border-radius: 6px; padding: 10px 14px; margin-top: 12px; font-size: 0.95em; }
+
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.8em; font-weight: bold; }
+    .badge-up { background: #ffebee; color: #c62828; }
+    .badge-down { background: #e8f5e9; color: #2e7d32; }
+    .badge-off { background: #e9ecef; color: #6c757d; }
+    .badge-on { background: #d4edda; color: #155724; }
+    .badge-boss { background: #ffc107; color: #222; }
+    .badge-mgr { background: #17a2b8; color: #fff; }
+
+    .qty-controls { display: flex; align-items: center; gap: 4px; }
+    .qty-btn { width: 28px; height: 28px; padding: 0; background: #e0e0e0; color: #222; }
+    .qty-input { width: 52px; text-align: center; padding: 4px; }
+
+    /* 彈窗 */
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; justify-content: center; align-items: center; z-index: 1000; padding: 16px; }
+    .modal-content { background: #fff; border-radius: 8px; padding: 20px; width: 100%; max-width: 500px; max-height: 90vh; overflow-y: auto; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-weight: bold; margin-bottom: 4px; font-size: 0.9em; color: #444; }
+    .form-group input, .form-group select { width: 100%; }
+
+    /* 隱藏截圖區 */
+    #print-area { display: none; background: #fff; padding: 28px; border: 2px solid #000; width: 700px; font-family: '微軟正黑體', sans-serif; }
+    #print-area h2 { text-align: center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-top: 0; }
+    #print-area table { border: 1px solid #000; }
+    #print-area th, #print-area td { border: 1px solid #000; padding: 8px; text-align: center; }
+  </style>
+</head>
+<body>
+
+  <!-- ================= 雲端登入畫面（與 admin.html 完全相同） ================= -->
+  <div id="cloud-login-section" class="card" style="max-width:420px; margin:50px auto; padding:28px;">
+    <h2 style="text-align:center; margin-top:0;">🚚 約豊叫貨系統登入</h2>
+    <p style="text-align:center; color:#666; font-size:0.88em; margin-top:-6px;">與 admin.html 共用同一套管理員帳號與權限</p>
+    <button id="btn-google-login" style="width:100%; padding:12px; background:#4285f4; margin-bottom:18px; font-size:1.02em;">👑 總部老闆 (Google 登入)</button>
+    <div style="text-align:center; color:#999; margin-bottom:14px; font-size:0.9em;">── 或分店店長帳密登入 ──</div>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <input type="text" id="login-account" placeholder="店長帳號 (例：fengshan)">
+      <input type="password" id="login-password" placeholder="密碼 (至少 6 碼)">
+      <button id="btn-password-login" class="btn-success" style="width:100%; padding:12px; font-size:1.02em;">🧑‍💼 店長帳密登入</button>
+    </div>
+  </div>
+
+  <!-- ================= 主系統畫面 ================= -->
+  <div id="main-app" class="hidden">
+    <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <div>
+        <h2 style="margin:0;">🚚 約豊叫貨與廠商管理系統</h2>
+        <div style="margin-top:4px; font-size:0.9em; color:#555;">
+          目前身分：<strong id="user-display-name">載入中...</strong>
+          <span id="user-role-badge" class="badge badge-boss">super_admin</span>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <a href="./admin.html" class="btn-link btn-secondary btn-sm">⬅️ 返回管理後台</a>
+        <button id="btn-logout" class="btn-danger btn-sm">登出</button>
+      </div>
+    </div>
+
+    <div class="mode-banner">
+      ☁️ 已連線至 Firebase 雲端（wallet-2026pos）｜ 權限連動 <code>admins</code>、分店連動 <code>branches</code>
+    </div>
+
+    <!-- 子分頁導覽（後三項僅總部老闆可見） -->
+    <div class="sub-tabs">
+      <button class="sub-tab-btn active" data-target="sub-order">🛒 叫貨開單</button>
+      <button class="sub-tab-btn" data-target="sub-history">📋 叫貨紀錄</button>
+      <button class="sub-tab-btn hidden" id="tab-btn-vendors" data-target="sub-vendors">🏢 廠商與商品管理</button>
+      <button class="sub-tab-btn hidden" id="tab-btn-price-history" data-target="sub-price-history">📈 價格浮動紀錄</button>
+      <button class="sub-tab-btn hidden" id="tab-btn-stores" data-target="sub-stores">🏪 叫貨門市管理</button>
+    </div>
+
+    <!-- ================= 子分頁 1：叫貨開單 ================= -->
+    <div id="sub-order" class="sub-pane active">
+      <div class="card" style="border-top:4px solid #2196F3;">
+        <h3 style="margin-top:0;">步驟 1：叫貨門市與送貨日期</h3>
+        <div class="grid-2">
+          <div>
+            <label><strong>叫貨門市：</strong></label><br>
+            <select id="order-store-select" style="width:100%; margin-top:4px; font-weight:bold; color:#1565c0;"></select>
+          </div>
+          <div>
+            <label><strong>期望廠商送貨日期：</strong></label><br>
+            <input type="date" id="order-delivery-date" style="width:100%; margin-top:4px;">
+          </div>
+        </div>
+        <div class="info-box">
+          📍 <strong>送貨地址：</strong><span id="order-store-address">-</span> ｜
+          📞 <strong>聯絡電話：</strong><span id="order-store-phone">-</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">步驟 2：選擇廠商與商品</h3>
+        <div class="grid-2">
+          <select id="order-vendor-select" style="width:100%;"></select>
+          <input type="text" id="order-product-search" placeholder="🔍 搜尋品名或編號..." style="width:100%;">
+        </div>
+        <div id="delivery-reminder-box" class="hidden"></div>
+        <div class="table-wrap" id="order-product-list">
+          <p style="color:#666;">請先選擇廠商以載入商品目錄。</p>
+        </div>
+      </div>
+
+      <div class="card" style="border-top:4px solid #28a745;">
+        <h3 style="margin-top:0;">步驟 3：購物車明細（可直接修改本次進價）</h3>
+        <div class="table-wrap" id="order-cart-container">
+          <p style="color:#666;">購物車目前是空的。</p>
+        </div>
+        <div id="order-total-box" class="total-box hidden">
+          預估總金額：$<span id="order-grand-total">0</span>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
+          <button id="btn-export-png" class="btn-warning hidden" style="flex:1; padding:12px;">📸 產生訂購單圖檔 (PNG)</button>
+          <button id="btn-submit-order" class="btn-success hidden" style="flex:1; padding:12px;">☁️ 送出並儲存叫貨單</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 子分頁 2：叫貨紀錄（嚴格鎖定授權分店） ================= -->
+    <div id="sub-history" class="sub-pane">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <h3 style="margin:0;">📋 歷史叫貨單紀錄</h3>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button id="btn-range-7d" class="btn-secondary btn-sm">近 7 天</button>
+            <button id="btn-range-month" class="btn-secondary btn-sm">本月</button>
+            <button id="btn-range-all" class="btn-secondary btn-sm">全部區間</button>
+            <button id="btn-refresh-orders" class="btn-info btn-sm">🔄 重新整理</button>
+          </div>
+        </div>
+
+        <div class="grid-4">
+          <div>
+            <label style="font-size:0.85em; font-weight:bold;">分店篩選</label>
+            <select id="hist-store-filter" style="width:100%; margin-top:3px;"></select>
+          </div>
+          <div>
+            <label style="font-size:0.85em; font-weight:bold;">指定廠商</label>
+            <select id="hist-vendor-filter" style="width:100%; margin-top:3px;"></select>
+          </div>
+          <div>
+            <label style="font-size:0.85em; font-weight:bold;">到貨日（起）</label>
+            <input type="date" id="hist-date-start" style="width:100%; margin-top:3px;">
+          </div>
+          <div>
+            <label style="font-size:0.85em; font-weight:bold;">到貨日（迄）</label>
+            <input type="date" id="hist-date-end" style="width:100%; margin-top:3px;">
+          </div>
+        </div>
+
+        <div class="stat-bar">
+          <div>篩選結果：共 <strong id="hist-stat-count">0</strong> 筆叫貨單</div>
+          <div>合計金額：<strong id="hist-stat-total" style="color:#d32f2f; font-size:1.1em;">$0</strong></div>
+        </div>
+
+        <div id="supply-orders-list" style="margin-top:12px;">
+          <p style="color:#666;">載入中...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 子分頁 3：👑 廠商與商品管理（僅限 super_admin） ================= -->
+    <div id="sub-vendors" class="sub-pane">
+      <div class="card" style="background:#f8f9fa; border:1px dashed #adb5bd;">
+        <h3 style="margin-top:0;">📥 批次匯入 / 📤 匯出廠商資料（支援 約豊材料商.xlsx）</h3>
+        <p style="font-size:0.88em; color:#555; margin-top:0;">
+          自動解析 <strong>「送貨班表」</strong> 與各廠商工作表；匯入時若偵測到單價變動，自動寫入「📈 價格浮動紀錄」。
+        </p>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+          <input type="file" id="file-vendor-import" accept=".xlsx, .xls, .csv" style="background:#fff;">
+          <button id="btn-vendor-import" class="btn-info">📥 執行匯入</button>
+          <button id="btn-vendor-export" class="btn-purple">📤 匯出完整 Excel (.xlsx)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <h3 style="margin:0;">🏢 廠商商品與價格管理</h3>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button id="btn-open-vendor-perm-modal" class="btn-warning">🔒 廠商叫貨權限</button>
+            <button id="btn-open-schedule-modal" class="btn-secondary">📅 修改送貨班表 / 低消</button>
+            <button id="btn-open-product-modal" class="btn-success">+ 新增商品</button>
+          </div>
+        </div>
+
+        <div class="grid-3" style="margin-top:12px;">
+          <select id="manage-vendor-select"></select>
+          <input type="text" id="manage-product-search" placeholder="🔍 搜尋編號 / 品名 / 分類...">
+          <select id="manage-status-filter">
+            <option value="all">全部狀態</option>
+            <option value="active">僅上架中</option>
+            <option value="inactive">僅已下架</option>
+          </select>
+        </div>
+
+        <div class="table-wrap" id="manage-product-list">
+          <p style="color:#666;">尚無廠商資料，請先匯入 Excel 或手動新增商品。</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 子分頁 4：👑 價格浮動紀錄（僅限 super_admin） ================= -->
+    <div id="sub-price-history" class="sub-pane">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <h3 style="margin:0;">📈 廠商價格浮動歷史紀錄</h3>
+          <button id="btn-export-price-history" class="btn-purple">📤 匯出調價紀錄 (.xlsx)</button>
+        </div>
+        <div class="grid-3" style="margin-top:12px;">
+          <select id="ph-vendor-filter"><option value="all">全部廠商</option></select>
+          <input type="text" id="ph-search" placeholder="🔍 搜尋品名 / 編號 / 備註...">
+          <select id="ph-source-filter">
+            <option value="all">全部來源</option>
+            <option value="網頁修改">網頁修改</option>
+            <option value="Excel匯入">Excel匯入</option>
+            <option value="叫貨調價">叫貨調價</option>
+          </select>
+        </div>
+        <div class="table-wrap" id="price-history-list">
+          <p style="color:#666;">目前尚無價格異動紀錄。</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 子分頁 5：👑 叫貨門市管理（僅限 super_admin） ================= -->
+    <div id="sub-stores" class="sub-pane">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h3 style="margin:0;">🏪 叫貨門市資料管理（最高權限專屬）</h3>
+            <small style="color:#666;">已自動同步 <code>admin.html</code> 的 <code>branches</code> 分店；請在此補上或修改各店的送貨電話與地址。</small>
+          </div>
+          <button id="btn-open-store-modal" class="btn-success">+ 新增叫貨門市</button>
+        </div>
+        <div class="table-wrap" id="stores-manage-list" style="margin-top:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 彈窗：新增/修改叫貨門市 ================= -->
+  <div id="store-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <h3 id="stm-title" style="margin-top:0; border-bottom:1px solid #eee; padding-bottom:8px;">新增 / 修改叫貨門市</h3>
+      <div class="form-group">
+        <label>門市代碼 ID (必填，需與 admin.html allowedStores 一致，如 1_鳳山)</label>
+        <input type="text" id="stm-id" placeholder="例：1_鳳山">
+      </div>
+      <div class="form-group">
+        <label>門市顯示名稱 (必填)</label>
+        <input type="text" id="stm-name" placeholder="例：鳳山店">
+      </div>
+      <div class="form-group">
+        <label>聯絡電話</label>
+        <input type="text" id="stm-phone" placeholder="例：077903290">
+      </div>
+      <div class="form-group">
+        <label>送貨地址</label>
+        <input type="text" id="stm-address" placeholder="例：鳳山區五權路76號">
+      </div>
+      <div class="form-group">
+        <label>狀態</label>
+        <select id="stm-active">
+          <option value="true">啟用中（叫貨選單可見）</option>
+          <option value="false">停用隱藏</option>
+        </select>
+      </div>
+      <div style="display:flex; justify-content:space-between; margin-top:16px;">
+        <button id="btn-stm-cancel" class="btn-secondary">取消</button>
+        <button id="btn-stm-save" class="btn-success">儲存門市</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 彈窗：新增/修改商品 ================= -->
+  <div id="product-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <h3 id="pm-title" style="margin-top:0; border-bottom:1px solid #eee; padding-bottom:8px;">新增 / 修改商品</h3>
+      <input type="hidden" id="pm-is-edit" value="0">
+      <input type="hidden" id="pm-old-price" value="0">
+      <div class="grid-2">
+        <div class="form-group"><label>廠商名稱 (必填)</label><input type="text" id="pm-vendor" placeholder="例: 啟順"></div>
+        <div class="form-group"><label>商品編號 ID (必填)</label><input type="text" id="pm-id" placeholder="例: V01-FRO-001"></div>
+      </div>
+      <div class="form-group"><label>品名 Name (必填)</label><input type="text" id="pm-name" placeholder="例: 安美熱狗一條"></div>
+      <div class="grid-2">
+        <div class="form-group"><label>規格/單位 Unit</label><input type="text" id="pm-unit" placeholder="例: 50條"></div>
+        <div class="form-group"><label>分類 Category</label><input type="text" id="pm-category" placeholder="例: FRO"></div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group"><label>單價 Price</label><input type="number" id="pm-price" step="any" min="0" placeholder="0"></div>
+        <div class="form-group"><label>狀態</label><select id="pm-active"><option value="true">上架中</option><option value="false">已下架</option></select></div>
+      </div>
+      <div class="form-group">
+        <label>調價備註（價格變動時自動記入價格浮動紀錄）</label>
+        <input type="text" id="pm-note" placeholder="例: 廠商通知 12 月起漲價">
+      </div>
+      <div style="display:flex; justify-content:space-between; margin-top:16px;">
+        <button id="btn-pm-cancel" class="btn-secondary">取消</button>
+        <button id="btn-pm-save" class="btn-success">儲存商品</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 彈窗：送貨班表與低消 ================= -->
+  <div id="schedule-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <h3 style="margin-top:0; border-bottom:1px solid #eee; padding-bottom:8px;">📅 設定送貨班表與最低金額</h3>
+      <div class="form-group"><label>廠商名稱</label><select id="sm-vendor"></select></div>
+      <p style="font-size:0.85em; color:#666; margin-top:0;">星期代號：0=日, 1=一, 2=二, 3=三, 4=四, 5=五, 6=六（逗號分隔，空白=不限）</p>
+      <div id="sm-dynamic-stores"></div>
+      <div style="display:flex; justify-content:space-between; margin-top:16px;">
+        <button id="btn-sm-cancel" class="btn-secondary">取消</button>
+        <button id="btn-sm-save" class="btn-success">儲存班表</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 彈窗：👑 廠商叫貨權限限制 ================= -->
+  <div id="vendor-perm-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <h3 style="margin-top:0; border-bottom:1px solid #eee; padding-bottom:8px;">🔒 廠商叫貨權限設定（僅限老闆）</h3>
+      <p style="font-size:0.86em; color:#666; margin-top:0;">
+        勾選「僅限老闆」後，分店店長將<strong>無法</strong>在叫貨開單與叫貨紀錄篩選中看到或叫購該廠商。
+      </p>
+      <div id="vendor-perm-list" style="max-height:360px; overflow-y:auto;"></div>
+      <div style="display:flex; justify-content:space-between; margin-top:16px;">
+        <button id="btn-vp-cancel" class="btn-secondary">取消</button>
+        <button id="btn-vp-save" class="btn-success">💾 儲存權限設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 隱藏截圖區 -->
+  <div style="position:absolute; top:-9999px; left:-9999px;">
+    <div id="print-area">
+      <h2>【約豊早午餐】訂購單</h2>
+      <div style="margin-bottom:16px; line-height:1.8; font-size:15px;">
+        <strong>叫貨門市：</strong><span id="print-store-name"></span><br>
+        <strong>聯絡電話：</strong><span id="print-store-phone"></span><br>
+        <strong>送貨地址：</strong><span id="print-store-address"></span><br>
+        <strong>期望到貨日：</strong><span id="print-delivery-date"></span><br>
+        <strong>指定廠商：</strong><span id="print-vendor-name"></span>
+      </div>
+      <table>
+        <thead><tr><th style="width:35%;">品名</th><th style="width:20%;">規格</th><th style="width:12%;">單價</th><th style="width:10%;">數量</th><th style="width:23%;">小計</th></tr></thead>
+        <tbody id="print-cart-items"></tbody>
+        <tfoot><tr><td colspan="4" style="text-align:right; font-weight:bold; font-size:17px;">總計金額：</td><td id="print-grand-total" style="font-weight:bold; font-size:17px; color:#d32f2f;">$0</td></tr></tfoot>
+      </table>
+      <p style="text-align:right; margin-top:20px;">叫貨人員簽名：____________________</p>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
+    import { getAuth, signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, collection, getDocs, addDoc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDjz0VUwlzRaxchvxVz-uWmOcCbEWUlKho",
+      authDomain: "wallet-2026pos.firebaseapp.com",
+      projectId: "wallet-2026pos"
+    };
+
+    const SHOP_EMAIL_DOMAIN = "@shop.local";
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const provider = new GoogleAuthProvider();
+    const dayNames = ["日", "一", "二", "三", "四", "五", "六"];
+
+    let currentAdmin = { name: '', role: 'manager', allowedStores: [] };
+    let supplyStores = {};
+    let allProducts = [];
+    let schedules = {};
+    let priceHistory = [];
+    let supplyOrders = [];
+    let cart = {};
+
+    const isSuperAdmin = () => currentAdmin.role === 'super_admin';
+    const hasStoreAccess = (storeId) => {
+      if (isSuperAdmin()) return true;
+      const allowed = currentAdmin.allowedStores || [];
+      return allowed.includes('ALL') || allowed.includes(storeId);
+    };
+    const isVendorAllowed = (vendor) => {
+      if (isSuperAdmin()) return true;
+      const vSched = schedules[vendor] || {};
+      if (vSched.bossOnly === true) return false;
+      if (vSched.bossOnly === undefined && vendor === '老闆專屬清單') return false;
+      return true;
+    };
+
+    const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    const formatAccountToEmail = (acc) => acc.trim().toLowerCase().includes('@') ? acc.trim().toLowerCase() : `${acc.trim().toLowerCase()}${SHOP_EMAIL_DOMAIN}`;
+    const parseIsActive = (val) => val === true || val === 1 || ['TRUE','1','上架','Y','YES'].includes(String(val ?? '').trim().toUpperCase());
+    const parseDaysStr = (str) => {
+      if (str === undefined || str === null || String(str).trim() === '') return null;
+      const arr = String(str).split(/[,，]/).map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n >= 0 && n <= 6);
+      return arr.length > 0 ? arr : null;
+    };
+
+    function getAccessibleStores(includeInactive = false) {
+      const all = Object.values(supplyStores).filter(s => includeInactive || s.isActive !== false);
+      if (isSuperAdmin()) return all;
+      return all.filter(s => hasStoreAccess(s.id));
+    }
+
+    function getVendorList() {
+      const set = new Set([...allProducts.map(p => p.vendor), ...Object.keys(schedules)]);
+      return Array.from(set).filter(Boolean).filter(v => isVendorAllowed(v));
+    }
+
+    // ==================== 權限套用與介面控制 ====================
+    function applyPermissionUI() {
+      document.getElementById('user-display-name').innerText = currentAdmin.name || '管理員';
+      const badge = document.getElementById('user-role-badge');
+      const bossOnlyTabs = ['tab-btn-vendors', 'tab-btn-price-history', 'tab-btn-stores'];
+      const bossOnlyPanes = ['sub-vendors', 'sub-price-history', 'sub-stores'];
+
+      if (isSuperAdmin()) {
+        badge.className = 'badge badge-boss';
+        badge.innerText = '👑 總部老闆 (super_admin)';
+        bossOnlyTabs.forEach(id => document.getElementById(id).classList.remove('hidden'));
+      } else {
+        badge.className = 'badge badge-mgr';
+        badge.innerText = `🧑‍💼 分店店長 (${(currentAdmin.allowedStores || []).join(', ') || '未指派'})`;
+        bossOnlyTabs.forEach(id => document.getElementById(id).classList.add('hidden'));
+        if (bossOnlyPanes.some(id => document.getElementById(id).classList.contains('active'))) {
+          document.querySelector('.sub-tab-btn[data-target="sub-order"]').click();
+        }
+      }
+
+      refreshStoreDropdowns();
+      refreshVendorDropdowns();
+      renderOrderProducts();
+      renderSupplyOrders();
+      if (isSuperAdmin()) {
+        renderManageProducts();
+        renderPriceHistory();
+        renderStoresManageList();
+      }
+      checkDeliveryDay();
+    }
+
+    // ==================== 資料載入（嚴格依權限查詢） ====================
+    async function loadAllData() {
+      try {
+        const allowed = currentAdmin.allowedStores || [];
+        const ordersQuery = (!isSuperAdmin() && !allowed.includes('ALL') && allowed.length > 0)
+          ? query(collection(db, "supply_orders"), where("storeId", "in", allowed.slice(0, 10)))
+          : collection(db, "supply_orders");
+
+        const tasks = [
+          getDocs(collection(db, "branches")),
+          getDoc(doc(db, "settings", "supply_stores")),
+          getDocs(collection(db, "products")),
+          getDoc(doc(db, "settings", "schedules")),
+          getDocs(ordersQuery),
+          isSuperAdmin() ? getDocs(collection(db, "price_history")) : Promise.resolve(null)
+        ];
+
+        const [branchesSnap, stSnap, pSnap, sSnap, oSnap, phSnap] = await Promise.all(tasks);
+
+        const savedStores = stSnap.exists() ? (stSnap.data().stores || {}) : {};
+        supplyStores = {};
+        branchesSnap.forEach(d => {
+          const bData = d.data();
+          const saved = savedStores[d.id] || {};
+          supplyStores[d.id] = {
+            id: d.id,
+            name: saved.name || bData.info?.name || d.id,
+            phone: saved.phone || bData.info?.phone || '',
+            address: saved.address || bData.info?.address || '',
+            isActive: saved.isActive !== undefined ? saved.isActive : (bData.info?.isActive !== false),
+            fromBranches: true
+          };
+        });
+        Object.entries(savedStores).forEach(([id, s]) => {
+          if (!supplyStores[id]) supplyStores[id] = { ...s, id, fromBranches: false };
+        });
+
+        allProducts = pSnap.docs.map(d => ({ docId: d.id, ...d.data() }));
+        schedules = sSnap.exists() ? sSnap.data() : {};
+        supplyOrders = oSnap.docs
+          .map(d => ({ docId: d.id, ...d.data() }))
+          .filter(o => hasStoreAccess(o.storeId))
+          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+        priceHistory = phSnap
+          ? phSnap.docs.map(d => d.data()).sort((a, b) => (b.changedAtMs || 0) - (a.changedAtMs || 0))
+          : [];
+
+        applyPermissionUI();
+      } catch (err) {
+        console.error("載入資料失敗", err);
+        alert("載入雲端資料失敗，請確認已發布最新 firestore.rules：" + err.message);
+      }
+    }
+
+    async function saveSupplyStores() {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      const cleanStores = {};
+      Object.entries(supplyStores).forEach(([id, s]) => {
+        cleanStores[id] = { id, name: s.name, phone: s.phone || '', address: s.address || '', isActive: s.isActive !== false };
+      });
+      await setDoc(doc(db, "settings", "supply_stores"), { stores: cleanStores, updatedAt: serverTimestamp() });
+    }
+
+    async function saveProductDoc(prodObj) {
+      if (!isSuperAdmin()) return alert('權限不足：僅限總部老闆可修改商品主檔！');
+      const idx = allProducts.findIndex(p => p.docId === prodObj.docId);
+      if (idx >= 0) allProducts[idx] = prodObj; else allProducts.push(prodObj);
+      const { docId, ...data } = prodObj;
+      await setDoc(doc(db, "products", docId), data, { merge: true });
+    }
+
+    async function saveSchedules() {
+      if (!isSuperAdmin()) return alert('權限不足：僅限總部老闆可修改送貨班表與廠商權限！');
+      await setDoc(doc(db, "settings", "schedules"), schedules);
+    }
+
+    async function recordPriceChange({ docId, vendor, itemId, itemName, oldPrice, newPrice, source, note }) {
+      const oldP = Number(oldPrice) || 0, newP = Number(newPrice) || 0;
+      if (oldP === newP) return false;
+      const diff = Number((newP - oldP).toFixed(2));
+      const diffPct = oldP > 0 ? Number((((newP - oldP) / oldP) * 100).toFixed(2)) : null;
+      const nowMs = Date.now();
+      const record = {
+        docId, vendor, itemId, itemName, oldPrice: oldP, newPrice: newP, diff, diffPct,
+        source, note: note || '', updatedBy: currentAdmin.name || currentAdmin.role,
+        changedAtMs: nowMs, changedAtStr: new Date(nowMs).toLocaleString('zh-TW', { hour12: false })
+      };
+      priceHistory.unshift(record);
+      await addDoc(collection(db, "price_history"), { ...record, changedAt: serverTimestamp() });
+      return true;
+    }
+
+    async function saveSupplyOrder(orderObj) {
+      if (!hasStoreAccess(orderObj.storeId)) return alert('權限不足：無法建立非授權門市的叫貨單！');
+      orderObj.createdAtMs = Date.now();
+      orderObj.createdAtStr = new Date(orderObj.createdAtMs).toLocaleString('zh-TW', { hour12: false });
+      supplyOrders.unshift(orderObj);
+      await addDoc(collection(db, "supply_orders"), { ...orderObj, createdAt: serverTimestamp() });
+    }
+
+    // ==================== 下拉選單同步 ====================
+    function refreshStoreDropdowns() {
+      const accessible = getAccessibleStores(false);
+      const orderSel = document.getElementById('order-store-select');
+      const prevOrder = orderSel.value;
+      orderSel.innerHTML = accessible.length
+        ? accessible.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.id)})</option>`).join('')
+        : '<option value="">無可用叫貨門市</option>';
+      if (accessible.some(s => s.id === prevOrder)) orderSel.value = prevOrder;
+      updateStoreInfo();
+
+      const histSel = document.getElementById('hist-store-filter');
+      const prevHist = histSel.value;
+      if (isSuperAdmin()) {
+        const allStores = Object.values(supplyStores);
+        histSel.innerHTML = '<option value="all">全部分店</option>' +
+          allStores.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.id)})</option>`).join('');
+      } else {
+        histSel.innerHTML = (accessible.length > 1 ? '<option value="all">所有授權分店</option>' : '') +
+          accessible.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.id)})</option>`).join('');
+      }
+      if (Array.from(histSel.options).some(o => o.value === prevHist)) histSel.value = prevHist;
+    }
+
+    function refreshVendorDropdowns() {
+      const vendors = getVendorList();
+      const fill = (id, first) => {
+        const el = document.getElementById(id);
+        const prev = el.value;
+        el.innerHTML = first + vendors.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
+        if (vendors.includes(prev)) el.value = prev;
+      };
+      fill('order-vendor-select', '<option value="">-- 請選擇叫貨廠商 --</option>');
+      fill('hist-vendor-filter', '<option value="all">全部廠商</option>');
+      fill('manage-vendor-select', '<option value="all">全部廠商</option>');
+      fill('ph-vendor-filter', '<option value="all">全部廠商</option>');
+      fill('sm-vendor', '');
+    }
+
+    function updateStoreInfo() {
+      const s = supplyStores[document.getElementById('order-store-select').value];
+      document.getElementById('order-store-address').innerText = s?.address || '尚未設定（請老闆至「叫貨門市管理」補填）';
+      document.getElementById('order-store-phone').innerText = s?.phone || '尚未設定';
+    }
+
+    // ==================== 子分頁切換（含權限擋截） ====================
+    document.querySelectorAll('.sub-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.target;
+        if (!isSuperAdmin() && ['sub-vendors', 'sub-price-history', 'sub-stores'].includes(target)) {
+          return alert('權限不足：此功能僅限總部老闆 (super_admin) 使用！');
+        }
+        document.querySelectorAll('.sub-tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.sub-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(target).classList.add('active');
+      });
+    });
+
+    // ==================== 👑 叫貨門市管理 ====================
+    function renderStoresManageList() {
+      const wrap = document.getElementById('stores-manage-list');
+      if (!isSuperAdmin()) { wrap.innerHTML = ''; return; }
+      const list = Object.values(supplyStores);
+      if (list.length === 0) {
+        wrap.innerHTML = '<p style="color:#666;">尚無叫貨門市，請點擊「+ 新增叫貨門市」。</p>';
+        return;
+      }
+      wrap.innerHTML = `
+        <table>
+          <thead><tr><th>門市代碼 ID</th><th>顯示名稱</th><th>聯絡電話</th><th>送貨地址</th><th>來源 / 狀態</th><th>操作</th></tr></thead>
+          <tbody>
+            ${list.map(s => `
+              <tr>
+                <td><code>${escapeHtml(s.id)}</code></td>
+                <td><strong>${escapeHtml(s.name)}</strong></td>
+                <td>${escapeHtml(s.phone || '-')}</td>
+                <td>${escapeHtml(s.address || '-')}</td>
+                <td>
+                  <span class="badge ${s.isActive !== false ? 'badge-on' : 'badge-off'}">${s.isActive !== false ? '啟用中' : '已停用'}</span>
+                  ${s.fromBranches ? '<small style="color:#007bff;"> (同步分店)</small>' : ''}
+                </td>
+                <td><button class="btn-warning btn-sm" data-edit-store="${escapeHtml(s.id)}">✏️ 修改</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function openStoreModal(store = null) {
+      if (!isSuperAdmin()) return alert('僅限總部老闆 (super_admin) 操作！');
+      document.getElementById('stm-title').innerText = store ? '✏️ 修改叫貨門市' : '➕ 新增叫貨門市';
+      document.getElementById('stm-id').value = store ? store.id : '';
+      document.getElementById('stm-id').disabled = !!store;
+      document.getElementById('stm-name').value = store ? store.name : '';
+      document.getElementById('stm-phone').value = store ? (store.phone || '') : '';
+      document.getElementById('stm-address').value = store ? (store.address || '') : '';
+      document.getElementById('stm-active').value = store ? String(store.isActive !== false) : 'true';
+      document.getElementById('store-modal').classList.remove('hidden');
+    }
+
+    document.getElementById('btn-open-store-modal').addEventListener('click', () => openStoreModal(null));
+    document.getElementById('btn-stm-cancel').addEventListener('click', () => document.getElementById('store-modal').classList.add('hidden'));
+    document.getElementById('stores-manage-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-edit-store]');
+      if (btn) openStoreModal(supplyStores[btn.dataset.editStore]);
+    });
+    document.getElementById('btn-stm-save').addEventListener('click', async () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      const id = document.getElementById('stm-id').value.trim();
+      const name = document.getElementById('stm-name').value.trim();
+      if (!id || !name) return alert('門市代碼與顯示名稱為必填！');
+      if (id.includes('/')) return alert('門市代碼不可包含斜線 /');
+
+      supplyStores[id] = {
+        id, name,
+        phone: document.getElementById('stm-phone').value.trim(),
+        address: document.getElementById('stm-address').value.trim(),
+        isActive: document.getElementById('stm-active').value === 'true',
+        fromBranches: supplyStores[id]?.fromBranches || false
+      };
+      await saveSupplyStores();
+      document.getElementById('store-modal').classList.add('hidden');
+      applyPermissionUI();
+      alert(`✅ 門市「${name} (${id})」已儲存！`);
+    });
+
+    // ==================== 👑 廠商叫貨權限設定彈窗 ====================
+    document.getElementById('btn-open-vendor-perm-modal').addEventListener('click', () => {
+      if (!isSuperAdmin()) return alert('僅限總部老闆 (super_admin) 操作！');
+      const set = new Set([...allProducts.map(p => p.vendor), ...Object.keys(schedules)]);
+      const vendors = Array.from(set).filter(Boolean);
+      if (vendors.length === 0) return alert('尚無廠商資料，請先匯入 Excel！');
+
+      document.getElementById('vendor-perm-list').innerHTML = vendors.map(v => {
+        const isBossOnly = schedules[v]?.bossOnly === true || (schedules[v]?.bossOnly === undefined && v === '老闆專屬清單');
+        return `
+          <label style="display:flex; justify-content:space-between; align-items:center; padding:10px; border-bottom:1px solid #eee; cursor:pointer;">
+            <span><strong>${escapeHtml(v)}</strong></span>
+            <span style="font-size:0.88em; color:${isBossOnly ? '#c62828' : '#2e7d32'};">
+              <input type="checkbox" class="vp-cb" data-vendor="${escapeHtml(v)}" ${isBossOnly ? 'checked' : ''} style="transform:scale(1.15); margin-right:6px;">
+              ${isBossOnly ? '👑 僅限老闆' : '👥 全部店長可用'}
+            </span>
+          </label>`;
+      }).join('');
+      document.getElementById('vendor-perm-modal').classList.remove('hidden');
+    });
+
+    document.getElementById('vendor-perm-list').addEventListener('change', (e) => {
+      if (!e.target.classList.contains('vp-cb')) return;
+      const span = e.target.parentElement;
+      const checked = e.target.checked;
+      span.style.color = checked ? '#c62828' : '#2e7d32';
+      span.lastChild.textContent = checked ? ' 👑 僅限老闆' : ' 👥 全部店長可用';
+    });
+
+    document.getElementById('btn-vp-cancel').addEventListener('click', () => {
+      document.getElementById('vendor-perm-modal').classList.add('hidden');
+    });
+
+    document.getElementById('btn-vp-save').addEventListener('click', async () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      document.querySelectorAll('.vp-cb').forEach(cb => {
+        const v = cb.dataset.vendor;
+        if (!schedules[v]) schedules[v] = {};
+        schedules[v].bossOnly = cb.checked;
+      });
+      await saveSchedules();
+      document.getElementById('vendor-perm-modal').classList.add('hidden');
+      applyPermissionUI();
+      alert('✅ 廠商叫貨權限已更新！');
+    });
+
+    // ==================== 叫貨邏輯 ====================
+    const getLatestChange = (docId) => priceHistory.find(h => h.docId === docId) || null;
+
+    function checkDeliveryDay() {
+      const storeId = document.getElementById('order-store-select').value;
+      const vendor = document.getElementById('order-vendor-select').value;
+      const dateStr = document.getElementById('order-delivery-date').value;
+      const box = document.getElementById('delivery-reminder-box');
+      if (!storeId || !vendor || !dateStr) { box.classList.add('hidden'); return; }
+
+      const vSched = schedules[vendor] || {};
+      const allowedDays = vSched[storeId] || vSched.default || null;
+      const minAmount = (vSched.minAmounts?.[storeId] > 0) ? vSched.minAmounts[storeId] : (vSched.minAmounts?.default || 0);
+      const minText = minAmount > 0 ? `<br><span style="color:#e65100;">💰 最低叫貨門檻：<b>$${minAmount.toLocaleString()}</b></span>` : '';
+
+      const selectedDate = new Date(dateStr + 'T00:00:00');
+      const dow = selectedDate.getDay();
+
+      if (allowedDays && !allowedDays.includes(dow)) {
+        const nextDate = new Date(selectedDate);
+        for (let i = 1; i <= 7; i++) { nextDate.setDate(nextDate.getDate() + 1); if (allowedDays.includes(nextDate.getDay())) break; }
+        const nextStr = nextDate.toISOString().split('T')[0];
+        box.className = 'reminder-warn';
+        box.innerHTML = `
+          ⚠️ <strong>注意：</strong>【${escapeHtml(vendor)}】送往【${escapeHtml(supplyStores[storeId]?.name || storeId)}】固定配送日為 <b>${allowedDays.map(d => '星期' + dayNames[d]).join('、')}</b>！${minText}
+          <br><button class="btn-danger btn-sm" style="margin-top:8px;" id="btn-fix-date">👉 改為下一個配送日：${nextStr} (星期${dayNames[nextDate.getDay()]})</button>`;
+        box.classList.remove('hidden');
+        document.getElementById('btn-fix-date').onclick = () => { document.getElementById('order-delivery-date').value = nextStr; checkDeliveryDay(); };
+      } else if (allowedDays || minAmount > 0) {
+        box.className = 'reminder-ok';
+        box.innerHTML = (allowedDays ? `✅ 【${escapeHtml(vendor)}】送貨日確認無誤 (星期${dayNames[dow]})` : `✅ 【${escapeHtml(vendor)}】不限星期皆可配送`) + minText;
+        box.classList.remove('hidden');
+      } else box.classList.add('hidden');
+    }
+
+    function renderOrderProducts() {
+      const vendor = document.getElementById('order-vendor-select').value;
+      const kw = document.getElementById('order-product-search').value.trim().toLowerCase();
+      const wrap = document.getElementById('order-product-list');
+      if (!vendor) { wrap.innerHTML = '<p style="color:#666;">請先選擇廠商以載入商品目錄。</p>'; return; }
+      if (!isVendorAllowed(vendor)) { wrap.innerHTML = '<p style="color:#c62828;">您沒有權限叫購此廠商商品。</p>'; return; }
+
+      const items = allProducts.filter(p => p.vendor === vendor && p.isActive && (!kw || p.name.toLowerCase().includes(kw) || p.id.toLowerCase().includes(kw)));
+      if (items.length === 0) { wrap.innerHTML = '<p style="color:#999;">查無符合條件的上架商品。</p>'; return; }
+
+      wrap.innerHTML = `<table><thead><tr><th>編號</th><th>品名 / 規格</th><th>單價</th><th style="width:185px;">數量 / 加入</th></tr></thead><tbody>
+        ${items.map(p => {
+          const latest = isSuperAdmin() ? getLatestChange(p.docId) : null;
+          const badge = latest ? `<span class="badge ${latest.diff > 0 ? 'badge-up' : 'badge-down'}">${latest.diff > 0 ? '▲ +' : '▼ '}$${latest.diff}</span>` : '';
+          return `<tr>
+            <td><small style="color:#666;">${escapeHtml(p.id)}</small></td>
+            <td><strong>${escapeHtml(p.name)}</strong><br><small style="color:#666;">${escapeHtml(p.unit || '-')}</small></td>
+            <td><strong>$${p.price}</strong> ${badge}</td>
+            <td><div class="qty-controls">
+              <button class="qty-btn" data-act="dec" data-id="${escapeHtml(p.docId)}">-</button>
+              <input type="number" class="qty-input" id="lq-${escapeHtml(p.docId)}" value="1" min="1">
+              <button class="qty-btn" data-act="inc" data-id="${escapeHtml(p.docId)}">+</button>
+              <button class="btn-success btn-sm" data-act="add" data-id="${escapeHtml(p.docId)}">加入</button>
+            </div></td></tr>`;
+        }).join('')}</tbody></table>`;
+    }
+
+    document.getElementById('order-product-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const docId = btn.dataset.id, input = document.getElementById(`lq-${docId}`);
+      if (btn.dataset.act === 'dec') input.value = Math.max(1, (parseInt(input.value, 10) || 1) - 1);
+      if (btn.dataset.act === 'inc') input.value = (parseInt(input.value, 10) || 1) + 1;
+      if (btn.dataset.act === 'add') {
+        const prod = allProducts.find(p => p.docId === docId);
+        if (!prod || !isVendorAllowed(prod.vendor)) return;
+        const qty = Math.max(1, parseInt(input.value, 10) || 1);
+        if (cart[docId]) cart[docId].qty += qty;
+        else cart[docId] = { docId, vendor: prod.vendor, id: prod.id, name: prod.name, unit: prod.unit || '-', price: Number(prod.price) || 0, originalPrice: Number(prod.price) || 0, qty };
+        input.value = 1; renderCart();
+      }
+    });
+
+    function renderCart() {
+      const wrap = document.getElementById('order-cart-container');
+      const keys = Object.keys(cart);
+      const show = keys.length > 0;
+      document.getElementById('order-total-box').classList.toggle('hidden', !show);
+      document.getElementById('btn-export-png').classList.toggle('hidden', !show);
+      document.getElementById('btn-submit-order').classList.toggle('hidden', !show);
+      if (!show) { wrap.innerHTML = '<p style="color:#666;">購物車目前是空的。</p>'; return; }
+
+      let total = 0;
+      wrap.innerHTML = `<table><thead><tr><th>品名 / 規格</th><th>單價（可改）</th><th>數量</th><th class="text-right">小計</th><th>操作</th></tr></thead><tbody>
+        ${keys.map(docId => {
+          const i = cart[docId], sub = i.price * i.qty; total += sub;
+          return `<tr>
+            <td><strong>${escapeHtml(i.name)}</strong><br><small>${escapeHtml(i.unit)}</small></td>
+            <td>$<input type="number" step="any" min="0" value="${i.price}" data-cart-price="${escapeHtml(docId)}" style="width:74px; color:#d32f2f; font-weight:bold;">${i.price !== i.originalPrice ? `<br><small style="color:#d32f2f;">原價 $${i.originalPrice}</small>` : ''}</td>
+            <td><div class="qty-controls"><button class="qty-btn" data-cart-act="dec" data-id="${escapeHtml(docId)}">-</button><span style="min-width:26px; text-align:center;">${i.qty}</span><button class="qty-btn" data-cart-act="inc" data-id="${escapeHtml(docId)}">+</button></div></td>
+            <td class="text-right"><strong>$${sub.toLocaleString()}</strong></td>
+            <td><button class="btn-danger btn-sm" data-cart-act="del" data-id="${escapeHtml(docId)}">移除</button></td></tr>`;
+        }).join('')}</tbody></table>`;
+      document.getElementById('order-grand-total').innerText = total.toLocaleString();
+    }
+
+    document.getElementById('order-cart-container').addEventListener('change', (e) => {
+      const docId = e.target.dataset.cartPrice;
+      if (!docId || !cart[docId]) return;
+      const val = parseFloat(e.target.value);
+      cart[docId].price = isNaN(val) || val < 0 ? 0 : val;
+      renderCart();
+    });
+    document.getElementById('order-cart-container').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-cart-act]');
+      if (!btn || !cart[btn.dataset.id]) return;
+      const id = btn.dataset.id;
+      if (btn.dataset.cartAct === 'dec') { cart[id].qty -= 1; if (cart[id].qty <= 0) delete cart[id]; }
+      else if (btn.dataset.cartAct === 'inc') cart[id].qty += 1;
+      else if (btn.dataset.cartAct === 'del') delete cart[id];
+      renderCart();
+    });
+
+    document.getElementById('btn-export-png').addEventListener('click', () => {
+      const store = supplyStores[document.getElementById('order-store-select').value];
+      const vendor = document.getElementById('order-vendor-select').value;
+      const date = document.getElementById('order-delivery-date').value;
+      if (!store || !date) return alert('請確認門市與送貨日期！');
+
+      document.getElementById('print-store-name').innerText = store.name;
+      document.getElementById('print-store-phone').innerText = store.phone || '-';
+      document.getElementById('print-store-address').innerText = store.address || '-';
+      document.getElementById('print-delivery-date').innerText = date;
+      document.getElementById('print-vendor-name').innerText = vendor;
+
+      let total = 0;
+      document.getElementById('print-cart-items').innerHTML = Object.values(cart).map(i => {
+        const sub = i.price * i.qty; total += sub;
+        return `<tr><td style="text-align:left;">${escapeHtml(i.name)}</td><td>${escapeHtml(i.unit)}</td><td>$${i.price}</td><td>${i.qty}</td><td style="text-align:right;">$${sub}</td></tr>`;
+      }).join('');
+      document.getElementById('print-grand-total').innerText = `$${total.toLocaleString()}`;
+
+      const area = document.getElementById('print-area');
+      area.style.display = 'block';
+      html2canvas(area, { scale: 2 }).then(canvas => {
+        const a = document.createElement('a');
+        a.download = `訂購單_${store.name}_${vendor}_${date}.png`;
+        a.href = canvas.toDataURL('image/png');
+        a.click();
+        area.style.display = 'none';
+      });
+    });
+
+    document.getElementById('btn-submit-order').addEventListener('click', async () => {
+      const storeId = document.getElementById('order-store-select').value;
+      const store = supplyStores[storeId];
+      const vendor = document.getElementById('order-vendor-select').value;
+      const date = document.getElementById('order-delivery-date').value;
+      if (!store || !hasStoreAccess(storeId)) return alert('請選擇有效的授權叫貨門市！');
+      if (!vendor || !isVendorAllowed(vendor)) return alert('您沒有權限叫購此廠商！');
+      if (Object.keys(cart).length === 0) return alert('購物車是空的！');
+      if (!date) return alert('請選擇送貨日期！');
+
+      const vSched = schedules[vendor] || {};
+      const allowedDays = vSched[storeId] || vSched.default || null;
+      if (allowedDays && !allowedDays.includes(new Date(date + 'T00:00:00').getDay())) {
+        return alert(`❌ 【${vendor}】僅配送 ${allowedDays.map(d => '星期' + dayNames[d]).join('、')}，請先調整送貨日期。`);
+      }
+
+      const items = Object.values(cart).map(i => ({ ...i, subtotal: i.price * i.qty }));
+      const grandTotal = items.reduce((s, i) => s + i.subtotal, 0);
+      const minLimit = (vSched.minAmounts?.[storeId] > 0) ? vSched.minAmounts[storeId] : (vSched.minAmounts?.default || 0);
+      if (minLimit > 0 && grandTotal < minLimit) return alert(`❌ 未達最低叫貨門檻 $${minLimit.toLocaleString()}（目前 $${grandTotal.toLocaleString()}）。`);
+
+      // 僅限總部老闆可從購物車同步更新商品主檔單價
+      const changedItems = items.filter(i => i.price !== i.originalPrice);
+      if (isSuperAdmin() && changedItems.length > 0 && confirm(`偵測到 ${changedItems.length} 筆品項單價與主檔不同，是否同步更新主檔並記錄價格浮動？`)) {
+        for (const ci of changedItems) {
+          const prod = allProducts.find(p => p.docId === ci.docId);
+          if (prod) {
+            await recordPriceChange({ docId: prod.docId, vendor: prod.vendor, itemId: prod.id, itemName: prod.name, oldPrice: prod.price, newPrice: ci.price, source: '叫貨調價', note: `於叫貨單 (${date} / ${store.name}) 調整` });
+            await saveProductDoc({ ...prod, price: ci.price });
+          }
+        }
+      }
+
+      await saveSupplyOrder({ storeId, storeName: store.name, vendor, deliveryDate: date, items, grandTotal, status: '待收貨', createdBy: currentAdmin.name || currentAdmin.role });
+      cart = {}; renderCart(); renderOrderProducts(); renderSupplyOrders();
+      if (isSuperAdmin()) { renderManageProducts(); renderPriceHistory(); }
+      alert('✅ 叫貨單已成功儲存！');
+    });
+
+    // ==================== 叫貨紀錄（嚴格分店權限 + 區間 + 廠商篩選） ====================
+    function renderSupplyOrders() {
+      const storeFilter = document.getElementById('hist-store-filter').value;
+      const vendorFilter = document.getElementById('hist-vendor-filter').value;
+      const dateStart = document.getElementById('hist-date-start').value;
+      const dateEnd = document.getElementById('hist-date-end').value;
+
+      const filtered = supplyOrders.filter(o => {
+        if (!hasStoreAccess(o.storeId)) return false;
+        if (!isVendorAllowed(o.vendor)) return false;
+        if (storeFilter && storeFilter !== 'all' && o.storeId !== storeFilter) return false;
+        if (vendorFilter && vendorFilter !== 'all' && o.vendor !== vendorFilter) return false;
+        if (dateStart && (o.deliveryDate || '') < dateStart) return false;
+        if (dateEnd && (o.deliveryDate || '') > dateEnd) return false;
+        return true;
+      });
+
+      const totalAmt = filtered.reduce((s, o) => s + (Number(o.grandTotal) || 0), 0);
+      document.getElementById('hist-stat-count').innerText = filtered.length;
+      document.getElementById('hist-stat-total').innerText = `$${totalAmt.toLocaleString()}`;
+
+      const wrap = document.getElementById('supply-orders-list');
+      if (filtered.length === 0) { wrap.innerHTML = '<p style="color:#666; text-align:center; padding:18px;">查無符合條件的叫貨紀錄。</p>'; return; }
+
+      wrap.innerHTML = filtered.map(o => `
+        <div style="border:1px solid #dee2e6; border-radius:6px; padding:12px; margin-bottom:10px; background:#fafafa;">
+          <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; border-bottom:1px dashed #ccc; padding-bottom:6px; margin-bottom:6px;">
+            <div><strong>${escapeHtml(o.storeName || o.storeId)}</strong> → <strong>${escapeHtml(o.vendor)}</strong> ｜ 到貨日：<strong>${escapeHtml(o.deliveryDate)}</strong></div>
+            <div><small style="color:#666;">開單：${escapeHtml(o.createdBy || '-')} ｜ ${escapeHtml(o.createdAtStr || '')}</small></div>
+          </div>
+          <div style="font-size:0.9em; line-height:1.6;">
+            ${(o.items || []).map(i => `• ${escapeHtml(i.name)} (${escapeHtml(i.unit)}) $${i.price} × ${i.qty} = $${i.subtotal}`).join('<br>')}
+          </div>
+          <div style="text-align:right; font-weight:bold; color:#d32f2f; margin-top:6px;">總金額：$${Number(o.grandTotal || 0).toLocaleString()}</div>
+        </div>`).join('');
+    }
+
+    document.getElementById('btn-range-7d').addEventListener('click', () => {
+      const end = new Date(), start = new Date(); start.setDate(end.getDate() - 6);
+      document.getElementById('hist-date-start').value = start.toISOString().split('T')[0];
+      document.getElementById('hist-date-end').value = end.toISOString().split('T')[0];
+      renderSupplyOrders();
+    });
+    document.getElementById('btn-range-month').addEventListener('click', () => {
+      const now = new Date();
+      document.getElementById('hist-date-start').value = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
+      document.getElementById('hist-date-end').value = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
+      renderSupplyOrders();
+    });
+    document.getElementById('btn-range-all').addEventListener('click', () => {
+      document.getElementById('hist-date-start').value = '';
+      document.getElementById('hist-date-end').value = '';
+      renderSupplyOrders();
+    });
+
+    // ==================== 👑 廠商管理：Excel 匯入 / 匯出 ====================
+    document.getElementById('btn-vendor-import').addEventListener('click', () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      const file = document.getElementById('file-vendor-import').files[0];
+      if (!file) return alert('請先選擇 約豊材料商.xlsx 或 CSV 檔案！');
+      const btn = document.getElementById('btn-vendor-import');
+      btn.disabled = true; btn.innerText = '⏳ 匯入中...';
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const wb = window.XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+          let prodCount = 0, priceChangedCount = 0;
+          for (const sheetName of wb.SheetNames) {
+            const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+            if (sheetName.trim() === '送貨班表') {
+              rows.forEach(row => {
+                const vName = String(row['廠商名稱'] || '').trim();
+                if (!vName) return;
+                const sObj = {}, minAmounts = {};
+                Object.keys(row).forEach(col => {
+                  if (col === '廠商名稱') return;
+                  if (col.endsWith('_低消')) {
+                    const sid = col.replace('_低消', '');
+                    const m = parseInt(row[col], 10) || 0;
+                    if (m > 0) minAmounts[sid] = m;
+                  } else if (col === '預設低消') {
+                    const m = parseInt(row[col], 10) || 0;
+                    if (m > 0) minAmounts.default = m;
+                  } else {
+                    const d = parseDaysStr(row[col]);
+                    if (d) sObj[col] = d;
+                  }
+                });
+                if (Object.keys(minAmounts).length > 0) sObj.minAmounts = minAmounts;
+                if (schedules[vName]?.bossOnly !== undefined) sObj.bossOnly = schedules[vName].bossOnly;
+                schedules[vName] = sObj;
+              });
+              await saveSchedules();
+              continue;
+            }
+            const vendor = sheetName.trim();
+            for (const row of rows) {
+              const id = String(row['商品編號 (ID)'] || row['ID'] || '').trim();
+              const name = String(row['品名 (Name)'] || row['品名'] || '').trim();
+              if (!id || !name) continue;
+              const docId = `${vendor}_${id}`;
+              const newPrice = parseFloat(row['單價 (Price)'] ?? row['單價']) || 0;
+              const existing = allProducts.find(p => p.docId === docId);
+              if (existing && Number(existing.price) !== newPrice) {
+                await recordPriceChange({ docId, vendor, itemId: id, itemName: name, oldPrice: existing.price, newPrice, source: 'Excel匯入', note: `匯入：${file.name}` });
+                priceChangedCount++;
+              }
+              await saveProductDoc({ docId, vendor, id, name, unit: String(row['規格/單位 (Unit)'] || row['規格'] || '-').trim(), category: String(row['分類 (Category)'] || row['分類'] || '').trim(), price: newPrice, isActive: parseIsActive(row['是否上架 (IsActive)'] ?? row['是否上架'] ?? true) });
+              prodCount++;
+            }
+          }
+          refreshVendorDropdowns(); renderOrderProducts(); renderManageProducts(); renderPriceHistory();
+          document.getElementById('file-vendor-import').value = '';
+          alert(`✅ 匯入完成！\n• 更新商品：${prodCount} 筆\n• 價格變動紀錄：${priceChangedCount} 筆`);
+        } catch (err) { alert('匯入失敗：' + err.message); }
+        finally { btn.disabled = false; btn.innerText = '📥 執行匯入'; }
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    document.getElementById('btn-vendor-export').addEventListener('click', () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      const wb = window.XLSX.utils.book_new();
+      const vendors = Array.from(new Set([...allProducts.map(p => p.vendor), ...Object.keys(schedules)])).filter(Boolean);
+      const storeIds = Object.keys(supplyStores);
+      const schedRows = vendors.map(v => {
+        const s = schedules[v] || {};
+        const row = { '廠商名稱': v };
+        storeIds.forEach(sid => { row[sid] = s[sid]?.join(',') || ''; });
+        row['default'] = s.default?.join(',') || '';
+        storeIds.forEach(sid => { row[`${sid}_低消`] = s.minAmounts?.[sid] || ''; });
+        row['預設低消'] = s.minAmounts?.default || '';
+        return row;
+      });
+      window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(schedRows), '送貨班表');
+      vendors.forEach(v => {
+        const rows = allProducts.filter(p => p.vendor === v).map(p => ({ '商品編號 (ID)': p.id, '品名 (Name)': p.name, '規格/單位 (Unit)': p.unit || '', '分類 (Category)': p.category || '', '單價 (Price)': p.price, '是否上架 (IsActive)': p.isActive ? 'TRUE' : 'FALSE' }));
+        if (rows.length > 0) window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(rows), v.slice(0, 31));
+      });
+      window.XLSX.writeFile(wb, `約豊材料商_匯出_${new Date().toISOString().split('T')[0]}.xlsx`);
+    });
+
+    // ==================== 👑 商品列表與手動調價 ====================
+    function renderManageProducts() {
+      if (!isSuperAdmin()) return;
+      const vFilter = document.getElementById('manage-vendor-select').value;
+      const kw = document.getElementById('manage-product-search').value.trim().toLowerCase();
+      const sFilter = document.getElementById('manage-status-filter').value;
+      const items = allProducts.filter(p => {
+        if (!isVendorAllowed(p.vendor)) return false;
+        if (vFilter !== 'all' && p.vendor !== vFilter) return false;
+        if (sFilter === 'active' && !p.isActive) return false;
+        if (sFilter === 'inactive' && p.isActive) return false;
+        if (kw && !(`${p.id} ${p.name} ${p.category} ${p.vendor}`).toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      const wrap = document.getElementById('manage-product-list');
+      if (items.length === 0) { wrap.innerHTML = '<p style="color:#666;">查無商品資料。</p>'; return; }
+      wrap.innerHTML = `<table><thead><tr><th>廠商</th><th>編號</th><th>品名 / 規格</th><th>分類</th><th>單價 / 最近波動</th><th>狀態</th><th>操作</th></tr></thead><tbody>
+        ${items.map(p => {
+          const isBossOnly = schedules[p.vendor]?.bossOnly === true || (schedules[p.vendor]?.bossOnly === undefined && p.vendor === '老闆專屬清單');
+          const l = getLatestChange(p.docId);
+          const trend = l ? `<br><small class="badge ${l.diff > 0 ? 'badge-up' : 'badge-down'}">${l.diff > 0 ? '▲' : '▼'} ${l.oldPrice}→${l.newPrice} (${l.diffPct ?? '-'}%)</small>` : '';
+          return `<tr><td>${escapeHtml(p.vendor)}${isBossOnly ? ' <span class="badge badge-boss">僅老闆</span>' : ''}</td><td><small>${escapeHtml(p.id)}</small></td><td><strong>${escapeHtml(p.name)}</strong><br><small style="color:#666;">${escapeHtml(p.unit || '-')}</small></td><td>${escapeHtml(p.category || '-')}</td><td><strong>$${p.price}</strong>${trend}</td><td><span class="badge ${p.isActive ? 'badge-on' : 'badge-off'}">${p.isActive ? '上架' : '下架'}</span></td><td><button class="btn-warning btn-sm" data-edit-prod="${escapeHtml(p.docId)}">✏️ 修改 / 調價</button></td></tr>`;
+        }).join('')}</tbody></table>`;
+    }
+
+    function openProductModal(p = null) {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      document.getElementById('pm-is-edit').value = p ? '1' : '0';
+      document.getElementById('pm-title').innerText = p ? '✏️ 修改商品與調價' : '➕ 新增廠商商品';
+      document.getElementById('pm-vendor').value = p ? p.vendor : (document.getElementById('manage-vendor-select').value !== 'all' ? document.getElementById('manage-vendor-select').value : '');
+      document.getElementById('pm-vendor').disabled = !!p;
+      document.getElementById('pm-id').value = p ? p.id : ''; document.getElementById('pm-id').disabled = !!p;
+      document.getElementById('pm-name').value = p ? p.name : '';
+      document.getElementById('pm-unit').value = p ? (p.unit || '') : '';
+      document.getElementById('pm-category').value = p ? (p.category || '') : '';
+      document.getElementById('pm-price').value = p ? p.price : 0;
+      document.getElementById('pm-old-price').value = p ? p.price : 0;
+      document.getElementById('pm-active').value = p ? String(p.isActive) : 'true';
+      document.getElementById('pm-note').value = '';
+      document.getElementById('product-modal').classList.remove('hidden');
+    }
+
+    document.getElementById('manage-product-list').addEventListener('click', (e) => { const b = e.target.closest('button[data-edit-prod]'); if (b) openProductModal(allProducts.find(x => x.docId === b.dataset.editProd)); });
+    document.getElementById('btn-open-product-modal').addEventListener('click', () => openProductModal(null));
+    document.getElementById('btn-pm-cancel').addEventListener('click', () => document.getElementById('product-modal').classList.add('hidden'));
+    document.getElementById('btn-pm-save').addEventListener('click', async () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      const vendor = document.getElementById('pm-vendor').value.trim(), id = document.getElementById('pm-id').value.trim(), name = document.getElementById('pm-name').value.trim();
+      if (!vendor || !id || !name) return alert('廠商、商品編號、品名為必填！');
+      const docId = `${vendor}_${id}`, oldPrice = parseFloat(document.getElementById('pm-old-price').value) || 0, newPrice = parseFloat(document.getElementById('pm-price').value) || 0;
+      if (document.getElementById('pm-is-edit').value === '1' && oldPrice !== newPrice) {
+        await recordPriceChange({ docId, vendor, itemId: id, itemName: name, oldPrice, newPrice, source: '網頁修改', note: document.getElementById('pm-note').value.trim() });
+      }
+      await saveProductDoc({ docId, vendor, id, name, unit: document.getElementById('pm-unit').value.trim() || '-', category: document.getElementById('pm-category').value.trim(), price: newPrice, isActive: document.getElementById('pm-active').value === 'true' });
+      document.getElementById('product-modal').classList.add('hidden');
+      refreshVendorDropdowns(); renderManageProducts(); renderOrderProducts(); renderPriceHistory();
+    });
+
+    // ==================== 👑 動態送貨班表彈窗 ====================
+    function fillScheduleForm() {
+      const v = document.getElementById('sm-vendor').value;
+      const s = schedules[v] || {};
+      const stores = Object.values(supplyStores);
+      document.getElementById('sm-dynamic-stores').innerHTML = `
+        <div class="grid-2">
+          ${stores.map(st => `
+            <div class="form-group"><label>${escapeHtml(st.name)} (${escapeHtml(st.id)}) 送貨日</label><input type="text" class="sm-day" data-sid="${escapeHtml(st.id)}" value="${s[st.id]?.join(',') || ''}" placeholder="例: 1,4"></div>
+            <div class="form-group"><label>${escapeHtml(st.name)} 低消 ($)</label><input type="number" class="sm-min" data-sid="${escapeHtml(st.id)}" min="0" value="${s.minAmounts?.[st.id] || 0}"></div>
+          `).join('')}
+          <div class="form-group"><label>預設 (default) 送貨日</label><input type="text" id="sm-def" value="${s.default?.join(',') || ''}" placeholder="例: 1,3,5"></div>
+          <div class="form-group"><label>預設 低消 ($)</label><input type="number" id="sm-min-def" min="0" value="${s.minAmounts?.default || 0}"></div>
+        </div>`;
+    }
+    document.getElementById('btn-open-schedule-modal').addEventListener('click', () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      if (!getVendorList().length) return alert('請先匯入廠商！');
+      fillScheduleForm();
+      document.getElementById('schedule-modal').classList.remove('hidden');
+    });
+    document.getElementById('sm-vendor').addEventListener('change', fillScheduleForm);
+    document.getElementById('btn-sm-cancel').addEventListener('click', () => document.getElementById('schedule-modal').classList.add('hidden'));
+    document.getElementById('btn-sm-save').addEventListener('click', async () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      const v = document.getElementById('sm-vendor').value, sObj = {}, minAmounts = {};
+      document.querySelectorAll('.sm-day').forEach(el => { const d = parseDaysStr(el.value); if (d) sObj[el.dataset.sid] = d; });
+      document.querySelectorAll('.sm-min').forEach(el => { const m = parseInt(el.value, 10) || 0; if (m > 0) minAmounts[el.dataset.sid] = m; });
+      const df = parseDaysStr(document.getElementById('sm-def').value); if (df) sObj.default = df;
+      const md = parseInt(document.getElementById('sm-min-def').value, 10) || 0; if (md > 0) minAmounts.default = md;
+      if (Object.keys(minAmounts).length > 0) sObj.minAmounts = minAmounts;
+      if (schedules[v]?.bossOnly !== undefined) sObj.bossOnly = schedules[v].bossOnly;
+      schedules[v] = sObj; await saveSchedules();
+      document.getElementById('schedule-modal').classList.add('hidden'); checkDeliveryDay();
+      alert(`✅ 已儲存【${v}】送貨班表！`);
+    });
+
+    // ==================== 👑 價格浮動紀錄 ====================
+    function getFilteredPriceHistory() {
+      const v = document.getElementById('ph-vendor-filter').value, src = document.getElementById('ph-source-filter').value, kw = document.getElementById('ph-search').value.trim().toLowerCase();
+      return priceHistory.filter(h => isVendorAllowed(h.vendor) && (v === 'all' || h.vendor === v) && (src === 'all' || h.source === src) && (!kw || `${h.itemId} ${h.itemName} ${h.note}`.toLowerCase().includes(kw)));
+    }
+    function renderPriceHistory() {
+      if (!isSuperAdmin()) return;
+      const rows = getFilteredPriceHistory(), wrap = document.getElementById('price-history-list');
+      if (!rows.length) { wrap.innerHTML = '<p style="color:#666;">目前無符合條件的價格異動紀錄。</p>'; return; }
+      wrap.innerHTML = `<table><thead><tr><th>異動時間</th><th>廠商</th><th>編號 / 品名</th><th>舊價 → 新價</th><th>漲跌</th><th>來源</th><th>備註</th></tr></thead><tbody>
+        ${rows.map(h => { const sign = h.diff > 0 ? '+' : ''; return `<tr><td><small>${escapeHtml(h.changedAtStr)}</small></td><td>${escapeHtml(h.vendor)}</td><td><small>${escapeHtml(h.itemId)}</small><br><strong>${escapeHtml(h.itemName)}</strong></td><td>$${h.oldPrice} → <strong>$${h.newPrice}</strong></td><td><span class="badge ${h.diff > 0 ? 'badge-up' : 'badge-down'}">${sign}$${h.diff}${h.diffPct !== null ? ` (${sign}${h.diffPct}%)` : ''}</span></td><td>${escapeHtml(h.source)}</td><td><small>${escapeHtml(h.note || '-')}</small></td></tr>`; }).join('')}</tbody></table>`;
+    }
+    document.getElementById('btn-export-price-history').addEventListener('click', () => {
+      if (!isSuperAdmin()) return alert('權限不足！');
+      const rows = getFilteredPriceHistory().map(h => ({ '異動時間': h.changedAtStr, '廠商': h.vendor, '商品編號': h.itemId, '品名': h.itemName, '舊單價': h.oldPrice, '新單價': h.newPrice, '漲跌金額': h.diff, '漲跌幅(%)': h.diffPct ?? '', '來源': h.source, '備註': h.note || '', '操作人員': h.updatedBy || '' }));
+      if (!rows.length) return alert('無資料可匯出');
+      const wb = window.XLSX.utils.book_new(); window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(rows), '價格浮動紀錄');
+      window.XLSX.writeFile(wb, `價格浮動紀錄_${new Date().toISOString().split('T')[0]}.xlsx`);
+    });
+
+    // ==================== 事件綁定與登入認證 ====================
+    document.getElementById('order-store-select').addEventListener('change', () => { updateStoreInfo(); checkDeliveryDay(); });
+    document.getElementById('order-delivery-date').addEventListener('change', checkDeliveryDay);
+    document.getElementById('order-vendor-select').addEventListener('change', () => { renderOrderProducts(); checkDeliveryDay(); });
+    document.getElementById('order-product-search').addEventListener('input', renderOrderProducts);
+    document.getElementById('hist-store-filter').addEventListener('change', renderSupplyOrders);
+    document.getElementById('hist-vendor-filter').addEventListener('change', renderSupplyOrders);
+    document.getElementById('hist-date-start').addEventListener('change', renderSupplyOrders);
+    document.getElementById('hist-date-end').addEventListener('change', renderSupplyOrders);
+    document.getElementById('btn-refresh-orders').addEventListener('click', loadAllData);
+    document.getElementById('manage-vendor-select').addEventListener('change', renderManageProducts);
+    document.getElementById('manage-product-search').addEventListener('input', renderManageProducts);
+    document.getElementById('manage-status-filter').addEventListener('change', renderManageProducts);
+    document.getElementById('ph-vendor-filter').addEventListener('change', renderPriceHistory);
+    document.getElementById('ph-source-filter').addEventListener('change', renderPriceHistory);
+    document.getElementById('ph-search').addEventListener('input', renderPriceHistory);
+
+    const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+    document.getElementById('order-delivery-date').value = tomorrow.toISOString().split('T')[0];
+
+    document.getElementById('btn-google-login').addEventListener('click', () => {
+      signInWithPopup(auth, provider).catch(e => alert('Google 登入失敗：' + e.message));
+    });
+
+    async function handlePasswordLogin() {
+      const acc = document.getElementById('login-account').value.trim();
+      const pwd = document.getElementById('login-password').value;
+      if (!acc || !pwd) return alert('請輸入帳號與密碼！');
+      try {
+        await signInWithEmailAndPassword(auth, formatAccountToEmail(acc), pwd);
+      } catch (e) {
+        alert('帳號或密碼錯誤，請重新確認！');
+      }
+    }
+    document.getElementById('btn-password-login').addEventListener('click', handlePasswordLogin);
+    document.getElementById('login-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') handlePasswordLogin(); });
+    document.getElementById('btn-logout').addEventListener('click', () => signOut(auth));
+
+    onAuthStateChanged(auth, async (user) => {
+      const loginEl = document.getElementById('cloud-login-section');
+      const mainEl = document.getElementById('main-app');
+      if (!user) {
+        loginEl.classList.remove('hidden');
+        mainEl.classList.add('hidden');
+        return;
+      }
+
+      try {
+        const adminSnap = await getDoc(doc(db, "admins", user.uid));
+        if (!adminSnap.exists()) {
+          alert(`權限不足：非管理員帳號！(UID: ${user.uid})`);
+          await signOut(auth);
+          return;
+        }
+        const data = adminSnap.data();
+        const role = data.role || 'manager';
+        const allowedStores = data.allowedStores || [];
+
+        if (role !== 'super_admin' && allowedStores.length === 0) {
+          alert('登入失敗：您尚未被指派任何門市權限！');
+          await signOut(auth);
+          return;
+        }
+
+        currentAdmin = { name: data.name || (role === 'super_admin' ? '老闆' : '店長'), role, allowedStores };
+        loginEl.classList.add('hidden');
+        mainEl.classList.remove('hidden');
+        await loadAllData();
+      } catch (err) {
+        console.error('驗證管理員權限失敗', err);
+        alert('驗證權限失敗，請確認 Firestore 規則設定。');
+        await signOut(auth);
+      }
+    });
+  </script>
+</body>
+</html>
